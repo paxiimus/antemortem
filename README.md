@@ -1,8 +1,8 @@
 # Ante Mortem
 
-*Still here.*
+*Your Final Word.*
 
-> **Unaudited.** Reviewed by the author only. Don't trust it with anything you can't lose. See [SECURITY.md](SECURITY.md).
+> **Unaudited.** Barely reviewed by the author only. Don't trust it yet with anything radioactive. See [SECURITY.md](SECURITY.md).
 
 A dead man's switch with an end-to-end encrypted vault and a Final Word that nobody — not the server, not your contacts — can read until you're gone. Then it's published to the Necropolis, and the dead get the final word.
 
