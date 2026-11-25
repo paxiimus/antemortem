@@ -368,3 +368,30 @@ class NecropolisTest(TestCase):
     def test_old_cemetery_links_redirect(self):
         r = self.client.get("/cemetery/ana")
         self.assertEqual((r.status_code, r["Location"]), (301, "/necropolis/ana"))
+
+
+class NecropolisEdgeTest(TestCase):
+    def test_cursor_keeps_ties_at_a_page_edge(self):
+        at = timezone.now()
+        for i in range(22):   # all released in the same instant
+            u = make_user(handle=f"t{i}", email=f"t{i}@x.io")
+            n, _, _ = make_note(u)
+            n.body_plain, n.released_at = "x", at
+            n.save()
+        first = self.client.get("/api/necropolis/").json()
+        rest = self.client.get("/api/necropolis/", {"before": first["next"]}).json()
+        seen = [r["handle"] for r in first["results"] + rest["results"]]
+        self.assertEqual(len(seen), 22)
+        self.assertEqual(len(set(seen)), 22)
+
+    def test_stale_token_doesnt_block_public_endpoints(self):
+        h = {"HTTP_AUTHORIZATION": "Token not-a-real-token"}
+        self.assertEqual(self.client.get("/api/necropolis/", **h).status_code, 200)
+
+    def test_report_with_a_non_object_body(self):
+        u = make_user()
+        n, _, _ = make_note(u)
+        n.body_plain, n.released_at = "x", timezone.now()
+        n.save()
+        r = self.client.post("/api/necropolis/ada/report", "[1, 2]", content_type="application/json")
+        self.assertEqual(r.status_code, 400)

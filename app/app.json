@@ -26,7 +26,7 @@
             {
               "scheme": "https",
               "host": "api.antemortem.fyi",
-              "pathPrefix": "/c"
+              "pathPrefix": "/c/"
             },
             {
               "scheme": "https",

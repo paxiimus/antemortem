@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { FlatList, Pressable, RefreshControl, Text, View } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -23,17 +23,20 @@ export const hidden = {
 export function NecropolisList({ tabs, header }: { tabs?: boolean; header?: React.ReactNode }) {
   const ins = useSafeAreaInsets(); const router = useRouter();
   const [items, setItems] = useState<Grave[]>([]); const [next, setNext] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false); const [loaded, setLoaded] = useState(false);
+  const busy = useRef(false);   // onEndReached can fire again before a re-render: state would be stale here
+  const [refreshing, setRefreshing] = useState(false); const [loaded, setLoaded] = useState(false);
   const [err, setErr] = useState<string | null>(null); const [hid, setHid] = useState<string[]>([]);
 
   const load = async (before?: string) => {
-    if (loading) return;
-    setLoading(true); setErr(null);
+    if (busy.current) return;
+    busy.current = true; setErr(null);
+    if (!before) setRefreshing(loaded);
     try {
       const p = await fetchNecropolis({ before });
-      setItems(i => (before ? [...i, ...p.results] : p.results)); setNext(p.next);
+      setItems(i => (before ? [...i, ...p.results.filter(r => !i.some(x => x.handle === r.handle))] : p.results));
+      setNext(p.next);
     } catch (e: any) { setErr(`Couldn't load the Necropolis. ${e.message ?? ""}`); }
-    finally { setLoading(false); setLoaded(true); }
+    finally { busy.current = false; setRefreshing(false); setLoaded(true); }
   };
   useEffect(() => { load(); }, []);
   useFocusEffect(useCallback(() => { hidden.get().then(setHid); }, []));   // a Final Word hidden on its own screen
@@ -72,7 +75,7 @@ export function NecropolisList({ tabs, header }: { tabs?: boolean; header?: Reac
       )}
       onEndReached={() => { if (next) load(next); }}
       onEndReachedThreshold={0.5}
-      refreshControl={<RefreshControl refreshing={loading && loaded && !next} onRefresh={() => load()} tintColor={C.ember} colors={[C.ember]} />}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load()} tintColor={C.ember} colors={[C.ember]} />}
     />
   );
 }

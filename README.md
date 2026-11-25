@@ -6,6 +6,14 @@
 
 A dead man's switch with an end-to-end encrypted vault and a Final Word that nobody — not the server, not your contacts — can read until you're gone. Then it's published to the Necropolis, and the dead get the final word.
 
+## Origin
+
+- **The OJ Simpson trial.** The question: what if he'd had a place to tell the truth after death? People keep things to themselves for a lifetime because the living can answer back. The dead can't be answered.
+- **Ghost in the Shell.** The "ghost": the part of a person that's only theirs. A Final Word stores a piece of it.
+- **The Interdependency** (John Scalzi). The Memory Room: each ruler can consult everyone who came before. The Necropolis is the plain version: what people chose to say, readable by those who come after.
+
+Written ante mortem. Read post mortem.
+
 ## Layout
 
 ```
@@ -92,10 +100,21 @@ Universal/app links need `IOS_APP_ID` and `ANDROID_CERT_FINGERPRINTS` in `.env`;
 
 Ante Mortem: the legal term for a statement made before death. The check-in button is "Still here". Final Words live under `/necropolis/<handle>` (old `/cemetery/` links redirect). A future paid persona tier would be "the Ghost".
 
+## Roadmap
+
+| Feature | Status |
+|---|---|
+| Necropolis browsable by place | Envelope and API filter hook ready; not built |
+| Lineage: link Final Words across generations | Planned |
+| Letters to roles ("to my grandchildren") | Planned |
+| Time capsules: release on a date, not a death | Planned; drand tlock supports it |
+| Per-contact vault entries | Designed; not built |
+| 1,000-year archive: hash-chained export, mirrors, physical copies, endowment | Planned after traction |
+
 ## License
 
 AGPL server, MIT crypto/core/app. See [LICENSING.md](LICENSING.md). The name is trademarked: [TRADEMARK.md](TRADEMARK.md).
 
-## Not legal advice
+## Disclaimer
 
-A note in the vault is not a will. Market it as "information for your people", not as a will store.
+A note in the vault is not a will.

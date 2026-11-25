@@ -1,6 +1,6 @@
 // One Final Word. Public, like the list. Report and Hide are here for App Store guideline 1.2 and the Online Safety Act.
 import { useEffect, useState } from "react";
-import { Alert, Pressable, Share, Text, View } from "react-native";
+import { ActivityIndicator, Alert, Platform, Pressable, Share, Text, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { ApiError, fetchFinalWord, REPORT_REASONS, reportFinalWord, type FinalWordPage, type ReportReason } from "@antemortem/core";
 import { fmt, hidden } from "@/necropolis";
@@ -18,7 +18,12 @@ export default function FinalWord() {
   }, [handle]);
 
   const back = () => (router.canGoBack() ? router.back() : router.replace("/necropolis"));
-  const share = () => { if (g) Share.share({ message: `${g.name}'s Final Word: ${g.url}`, url: g.url }).catch(() => {}); };
+  // iOS shares message and url separately (and shows both); Android only uses message.
+  const share = () => {
+    if (!g) return;
+    const title = `${g.name}'s Final Word`;
+    Share.share(Platform.OS === "ios" ? { message: title, url: g.url } : { message: `${title}: ${g.url}` }).catch(() => {});
+  };
   const hide = () => Alert.alert("Hide this Final Word?", "It won't show in the Necropolis on this phone. To have it taken down, report it.", [
     { text: "Cancel", style: "cancel" },
     { text: "Hide", onPress: async () => { await hidden.add(handle); haptic.ok(); back(); } },
@@ -32,7 +37,7 @@ export default function FinalWord() {
   return (
     <Screen>
       <Button small kind="quiet" title="← Necropolis" onPress={back} />
-      {!g ? <Err e={err} /> : <>
+      {!g ? (err ? <Err e={err} /> : <ActivityIndicator color={C.ember} style={{ marginTop: 40 }} />) : <>
         <Eyebrow>Final Word · {fmt(g.released_at)}</Eyebrow>
         <Title>{g.name}</Title>
         <View style={{ backgroundColor: C.raised, borderRadius: R.lg, borderWidth: 1, borderColor: C.line, borderLeftWidth: 2, borderLeftColor: C.ember, padding: 20 }}>

@@ -5,7 +5,7 @@ import base64
 
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from rest_framework.decorators import api_view, permission_classes, throttle_classes
+from rest_framework.decorators import api_view, authentication_classes, permission_classes, throttle_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.throttling import AnonRateThrottle
@@ -21,6 +21,7 @@ class ContactThrottle(AnonRateThrottle):
 
 
 @api_view(["GET"])
+@authentication_classes([])   # the link is the credential; a stale app token mustn't 401 it
 @permission_classes([AllowAny])
 @throttle_classes([ContactThrottle])
 def contact_view(req, token):
@@ -40,6 +41,7 @@ def contact_view(req, token):
 
 
 @api_view(["POST"])
+@authentication_classes([])
 @permission_classes([AllowAny])
 @throttle_classes([ContactThrottle])
 def contact_attest(req, token):
@@ -48,7 +50,7 @@ def contact_attest(req, token):
     if o.status == "released":
         return Response({"detail": "already released"}, 409)
     try:
-        share = base64.b64decode(req.data["share"], validate=True)
+        share = base64.b64decode(req.data["share"], validate=True)   # non-dict body: TypeError, caught below
     except Exception:
         return Response({"share": "base64 required"}, 400)
     if len(share) not in (32, 33):   # the note key itself (one contact), or x + 32 bytes
