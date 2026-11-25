@@ -22,7 +22,7 @@ fi
 
 APP=antemortem
 SERVER_NAME="${DN_SERVER_NAME:-$APP-prod}"
-SERVER_TYPE="${DN_SERVER_TYPE:-cx22}"          # 2 vCPU / 4 GB — plenty; this stack idles
+SERVER_TYPE="${DN_SERVER_TYPE:-cx23}"          # 2 vCPU / 4 GB / 40 GB; docker-compose.prod.yml is sized for it
 LOCATION="${DN_LOCATION:-nbg1}"
 IMAGE="${DN_IMAGE:-ubuntu-24.04}"
 FW_NAME="${DN_FW_NAME:-$APP-fw}"
@@ -88,6 +88,7 @@ ssh "${SSHO[@]}" "deploy@$IP" 'cloud-init status --wait' || true
 info "Uploading compose, scripts, .env"
 scp "${SSHO[@]}" "$COMPOSE_FILE" "deploy@$IP:/opt/$APP/docker-compose.prod.yml"
 scp "${SSHO[@]}" "$REPO_ROOT/Caddyfile" "deploy@$IP:/opt/$APP/Caddyfile"
+scp -r "${SSHO[@]}" "$REPO_ROOT/site" "deploy@$IP:/opt/$APP/"
 scp "${SSHO[@]}" "$REPO_ROOT"/scripts/{deploy.sh,post-deploy-smoke.sh} "deploy@$IP:/opt/$APP/"
 scp "${SSHO[@]}" "$ENV_FILE" "deploy@$IP:/opt/$APP/.env"
 ssh "${SSHO[@]}" "deploy@$IP" "cd /opt/$APP && cp -f scripts/deploy.sh scripts/post-deploy-smoke.sh ./ && chmod 600 .env && chmod +x *.sh scripts/*.sh"

@@ -20,10 +20,11 @@ export default function Layout() {
       tabBarLabelStyle: { fontFamily: F.monoMed, fontSize: 9.5, letterSpacing: 0.9, textTransform: "uppercase" },
     }}>
       <Tabs.Screen name="index" options={tab("Home", "pulse-outline")} />
-      <Tabs.Screen name="note" options={tab("Last words", "reader-outline")} />
+      <Tabs.Screen name="note" options={tab("Final Word", "reader-outline")} />
       <Tabs.Screen name="vault" options={tab("Vault", "lock-closed-outline")} />
       <Tabs.Screen name="contacts" options={tab("Contacts", "people-outline")} />
-      <Tabs.Screen name="settings" options={tab("Settings", "options-outline")} />
+      <Tabs.Screen name="necropolis-tab" options={tab("Necropolis", "flame-outline")} />
+      <Tabs.Screen name="settings" options={{ href: null }} />{/* five tabs max: opened from Home */}
     </Tabs>
   );
 }

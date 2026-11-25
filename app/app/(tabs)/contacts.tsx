@@ -23,7 +23,7 @@ export default function Contacts() {
   };
   const resealOrWarn = async (next: Contact[], done: string) => {
     try { await reseal(next); }
-    catch (e: any) { haptic.fail(); setErr(`${done}, but re-sealing your note failed. Open Last words and re-seal. ${e.message ?? ""}`); }
+    catch (e: any) { haptic.fail(); setErr(`${done}, but re-sealing your note failed. Open Final Word and re-seal. ${e.message ?? ""}`); }
   };
   const add = async () => {
     setErr(null);

@@ -19,8 +19,13 @@ export async function api<T = unknown>(path: string, init: RequestInit & { json?
     .finally(() => clearTimeout(timer));
   if (r.status === 204) return undefined as T;
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new ApiError(r.status, typeof data === "object" ? JSON.stringify(data) : r.statusText);
+  if (!r.ok) throw new ApiError(r.status, readable(data) || r.statusText || `Error ${r.status}`);
   return data as T;
 }
+
+// DRF errors are {"field": ["message"]} or {"detail": "message"}: show the messages, not the JSON.
+const readable = (d: unknown): string =>
+  typeof d === "string" ? d : Array.isArray(d) ? d.map(readable).join(" ") :
+  d && typeof d === "object" ? Object.values(d).map(readable).filter(Boolean).join(" ") : "";
 
 export class ApiError extends Error { constructor(public status: number, msg: string) { super(msg); } }

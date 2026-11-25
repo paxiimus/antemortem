@@ -50,6 +50,8 @@ if [ "$(free -m | awk '/^Mem:/{print $2}')" -lt 4096 ] && [ ! -f /swapfile ]; th
   info "2G swap"; fallocate -l 2G /swapfile; chmod 600 /swapfile; mkswap /swapfile; swapon /swapfile
   echo '/swapfile none swap sw 0 0' >> /etc/fstab; echo 'vm.swappiness=10' >> /etc/sysctl.conf; sysctl -p >/dev/null
 fi
+# Redis forks to write its append-only file; without overcommit the fork can fail on a busy 4 GB box.
+grep -q '^vm.overcommit_memory' /etc/sysctl.conf || { echo 'vm.overcommit_memory=1' >> /etc/sysctl.conf; sysctl -p >/dev/null; }
 
 printf 'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\nAPT::Periodic::AutocleanInterval "7";\n' > /etc/apt/apt.conf.d/20auto-upgrades
 systemctl enable --now fail2ban

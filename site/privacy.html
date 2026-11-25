@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy policy · Ante Mortem</title>
+<link rel="stylesheet" href="/fonts.css">
+<link rel="stylesheet" href="/site.css">
+</head>
+<body>
+<div class="wrap">
+  <nav>
+    <a class="mark" href="/">Ante Mortem<i>.</i></a>
+    <div class="doclinks">
+      <a class="mono" href="/privacy.html">Privacy</a>
+      <a class="mono" href="/terms.html">Terms</a>
+      <a class="mono" href="/support.html">Help</a>
+    </div>
+  </nav>
+  <main class="doc">
+    <p class="mono">Last updated 21 November 2026</p>
+    <h1>Privacy policy</h1>
+
+    <p>Ante Mortem is built so that we can't read what matters most. Your vault and your Final Word are encrypted on your phone, and the server only ever holds ciphertext. This page lists everything we do hold, why, and for how long.</p>
+
+    <h2>Who we are</h2>
+    <p>Ante Mortem is run by Rodella UK LTD, a company registered in <span class="fill">[England and Wales]</span> with company number <span class="fill">[NUMBER]</span>, registered office <span class="fill">[REGISTERED OFFICE ADDRESS]</span> ("we"), who is the data controller for the personal data described here. Contact: contact@paxiimus.com.</p>
+
+    <h2>What we can't read</h2>
+    <p>Your vault entries, your Final Word before it's released, and the share each contact holds are encrypted on your device before they're sent. We store the ciphertext and can't decrypt it. Your vault passphrase never leaves your phone, so we can't recover it either. If you turn on Face ID or fingerprint unlock, the vault key is kept in your phone's secure hardware. We never see it or your biometric data.</p>
+
+    <h2>What we hold</h2>
+    <ul>
+      <li><b>Your account:</b> email address, handle, display name, a hash of your account password, your check-in and time-lock settings, and when you checked in.</li>
+      <li><b>Your contacts:</b> the name and email address of each person you add, a link token for their contact page, whether and when they confirmed your death, and the decryption share they submit when they do. Tell them you've added them.</li>
+      <li><b>After release:</b> your Final Word is published in the Necropolis, in the app and on the web, with your handle and display name. Condolences left there are public, with the author's display name.</li>
+      <li><b>Short-lived technical data:</b> to rate-limit abuse, the server keeps your IP address in memory for about a minute. Our web servers keep no access logs.</li>
+    </ul>
+    <p>We use no analytics, advertising or tracking, in the app or on this site. This site loads nothing from third parties.</p>
+
+    <h2>Why</h2>
+    <p>To provide the service you signed up for (the contract between us): checking you're still here, reminding you, asking your contacts, and publishing your note when the conditions you set are met. Rate limiting and security run under our legitimate interest in keeping the service safe.</p>
+
+    <h2>Who else is involved</h2>
+    <ul>
+      <li><b>Hetzner Online GmbH</b> hosts our servers in the EU.</li>
+      <li><b>Postmark</b> (ActiveCampaign, USA) sends our emails: check-in reminders to you, and alerts to your contacts. It receives the recipient's address and the message.</li>
+      <li><b>Cloudflare R2</b> stores our database backups, which are encrypted with a key kept offline.</li>
+      <li><b>The drand network</b>: to time-lock your note, your phone downloads public data from drand's servers, which see its IP address like any website does. No personal data is sent.</li>
+      <li><b>Apple and Google</b> distribute the app under their own privacy policies.</li>
+    </ul>
+    <p>Where data leaves the UK, it's under the provider's data processing terms.</p>
+
+    <h2>How long</h2>
+    <ul>
+      <li>Your account data stays until you delete your account. Deletion is immediate on the live server, and our encrypted backups are pruned within 30 days.</li>
+      <li>A contact's details are deleted when you remove them, or when you delete your account.</li>
+      <li>A released Final Word stays public. Next of kin can ask us to take one down: email contact@paxiimus.com.</li>
+    </ul>
+
+    <h2>Your rights</h2>
+    <p>You can ask for a copy of your data, ask us to correct or delete it, or object to how we use it, by emailing contact@paxiimus.com. You can delete your account yourself in the app (Settings, Delete account) or <a href="/delete-account.html">as described here</a>. If you're unhappy with how we handle your data, you can complain to the Information Commissioner's Office at <a href="https://ico.org.uk/make-a-complaint/">ico.org.uk</a>.</p>
+
+    <h2>Age</h2>
+    <p>Ante Mortem is for people aged 18 and over.</p>
+
+    <h2>Changes</h2>
+    <p>If this policy changes in a way that matters, we'll email account holders before it takes effect.</p>
+
+  </main>
+  <p class="mono legal">Ante Mortem is run by Rodella UK LTD · registered in <span class="fill">[England and Wales]</span> · company no. <span class="fill">[NUMBER]</span> · <span class="fill">[REGISTERED OFFICE ADDRESS]</span></p>
+  <footer>
+    <span>Ante Mortem. Still here.</span>
+    <span><a href="/privacy.html">Privacy</a> · <a href="/terms.html">Terms</a> · <a href="/delete-account.html">Delete account</a> · <a href="/support.html">Help</a></span>
+  </footer>
+</div>
+</body>
+</html>

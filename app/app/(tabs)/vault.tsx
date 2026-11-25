@@ -1,19 +1,19 @@
 import { useEffect, useState } from "react";
 import { Alert, Pressable, Text, View } from "react-native";
 import { useAtomValue } from "jotai";
-import { api, encryptEntry, readEntries, vaultKeyAtom, type Entry } from "@antemortem/core";
+import { api, encryptEntry, readEntries, unlockedAtom, vaultKeyAtom, type Entry } from "@antemortem/core";
 import { Button, C, Card, Em, Err, Eyebrow, F, Field, haptic, Mono, P, Row, Screen, Title } from "@/ui";
 
 const fmt = (s: string) => new Date(s).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 
 export default function Vault() {
-  const key = useAtomValue(vaultKeyAtom)!;
+  const key = useAtomValue(vaultKeyAtom)!; const preloaded = useAtomValue(unlockedAtom);
   const [entries, setEntries] = useState<ReturnType<typeof readEntries>>([]);
   const [title, setTitle] = useState(""); const [body, setBody] = useState(""); const [err, setErr] = useState<string | null>(null);
   const [composing, setComposing] = useState(false); const [open, setOpen] = useState<number | null>(null);
   const run = (f: () => Promise<void>) => async () => { setErr(null); try { await f(); } catch (e: any) { haptic.fail(); setErr(e.message ?? String(e)); } };
   const load = async () => setEntries(readEntries(key, await api<Entry[]>("/vault/")));
-  useEffect(() => { run(load)(); }, []);
+  useEffect(() => { preloaded ? run(async () => setEntries(readEntries(key, preloaded.entries)))() : run(load)(); }, []);
   const add = run(async () => {
     const created = await api<Entry>("/vault/", { method: "POST", json: encryptEntry(key, title, body) });
     setEntries(es => [...es, { id: created.id, updated_at: created.updated_at, title, body }]);   // plaintext is already here

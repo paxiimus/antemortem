@@ -3,6 +3,8 @@
 # image tagged by commit SHA. deploy.sh exports DEPLOY_TAG and pulls it.
 # No `build:` and no host-mounted code — the image is the runtime, full stop.
 # Ingress is Caddy on the box: direct origin, Let's Encrypt, TLS terminated here.
+# Sized for a Hetzner CX23 (2 vCPU, 4 GB) running nothing else. Memory limits add up to about 2.7 GB,
+# leaving the rest for the kernel's page cache, which Postgres leans on.
 # No CDN or tunnel in the path — a TLS-terminating intermediary would see every request
 # in plaintext, and the point of the project is that no third party does.
 #
@@ -26,9 +28,12 @@ services:
     image: caddy:2-alpine
     restart: always
     ports: ["80:80", "443:443", "443:443/udp"]
-    environment: { DOMAIN: "${DOMAIN:?DOMAIN must be set in .env}" }
+    environment:
+      DOMAIN: "${DOMAIN:?DOMAIN must be set in .env}"
+      SITE_DOMAIN: "${SITE_DOMAIN:?SITE_DOMAIN must be set in .env}"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./site:/srv/site:ro          # landing page; `make deploy-site` updates it live
       - caddy_data:/data
       - caddy_config:/config
     depends_on: [backend]
@@ -47,12 +52,20 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
-    deploy: { resources: { limits: { memory: 512M } } }
+    # 4 GB box: shared_buffers ~1/8 of RAM, the OS page cache does the rest. Few connections: 3 gunicorn
+    # workers + 1 celery worker + beat, each holding one persistent connection.
+    command: >
+      postgres -c shared_buffers=512MB -c effective_cache_size=2GB -c work_mem=8MB
+      -c maintenance_work_mem=128MB -c max_connections=40 -c random_page_cost=1.1
+      -c wal_compression=on -c checkpoint_completion_target=0.9
+    shm_size: 256m
+    deploy: { resources: { limits: { memory: 1G } } }
 
   redis:
     image: redis:7-alpine
     restart: always
-    command: redis-server --maxmemory 128mb --maxmemory-policy allkeys-lru --appendonly yes
+    # Redis is the Celery broker: an eviction policy could silently drop queued tasks, so never evict.
+    command: redis-server --maxmemory 128mb --maxmemory-policy noeviction --appendonly yes
     volumes: [redisdata:/data]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
@@ -63,19 +76,21 @@ services:
 
   backend:
     <<: *app
-    expose: ["8000"]   # Caddy only; nothing bound on the host
-    deploy: { resources: { limits: { memory: 512M } } }
+    # Caddy reaches it on the compose network. Published on localhost only, for ./deploy.sh smoke;
+    # Docker's published ports bypass ufw, so never publish on 0.0.0.0.
+    ports: ["127.0.0.1:8000:8000"]
+    deploy: { resources: { limits: { memory: 768M } } }
 
   celery:
     <<: *app
-    command: celery -A antemortem worker -l info --concurrency=${CELERY_CONCURRENCY:-2}
+    command: celery -A antemortem worker -l info --concurrency=${CELERY_CONCURRENCY:-1}
     healthcheck:
       test: ["CMD-SHELL", "celery -A antemortem inspect ping --timeout 5 -d celery@$$(hostname) > /dev/null"]
-      interval: 60s
+      interval: 300s
       timeout: 10s
       retries: 3
       start_period: 30s
-    deploy: { resources: { limits: { memory: 512M } } }
+    deploy: { resources: { limits: { memory: 384M } } }
 
   celery-beat:
     <<: *app

@@ -15,7 +15,7 @@ class User(AbstractUser):
     """Server never sees plaintext. These fields are all public params or ciphertext."""
     email = models.EmailField(unique=True)
     kdf_salt = models.BinaryField(max_length=32)          # Argon2id salt for vault key
-    handle = models.SlugField(unique=True)                # public cemetery URL
+    handle = models.SlugField(unique=True)                # public Necropolis URL
     display_name = models.CharField(max_length=120, blank=True)
     status = models.CharField(max_length=10, default="alive",
                               choices=[("alive", "alive"), ("lapsed", "lapsed"),
@@ -23,12 +23,15 @@ class User(AbstractUser):
     checkin_interval_days = models.PositiveIntegerField(default=90)
     tlock_horizon_days = models.PositiveIntegerField(default=540)
     last_checkin = models.DateTimeField(default=timezone.now)
-    checkin_token = models.CharField(max_length=64, default=token)  # one-click email check-in
+    checkin_token = models.CharField(max_length=64, default=token, db_index=True)  # one-click email check-in
     nags_sent = models.PositiveSmallIntegerField(default=0)         # overdue reminders sent this lapse
     contacts_alerted_at = models.DateTimeField(null=True, blank=True)  # contacts asked "has anyone heard from them?"
 
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = ["username"]
+
+    class Meta(AbstractUser.Meta):
+        indexes = [models.Index(fields=["status", "last_checkin"], name="user_sweep_idx")]   # the daily sweep
 
     @property
     def checkin_due(self):
@@ -38,6 +41,9 @@ class User(AbstractUser):
         self.last_checkin = timezone.now()
         self.checkin_token = token()
         self.nags_sent, self.contacts_alerted_at = 0, None
+        # They're alive, so any attestation was wrong. Drop it, and the plain shares that came with it:
+        # with every share submitted, the server could decrypt the note.
+        self.contacts.exclude(attested_at=None, submitted_share=None).update(attested_at=None, submitted_share=None)
         if self.status in ("lapsed", "pending"):
             self.status = "alive"
             self.release_events.filter(outcome="").update(outcome="vetoed", resolved_at=timezone.now())
@@ -57,7 +63,7 @@ class VaultEntry(models.Model):
 
 
 class PublicNote(models.Model):
-    """Last words. One per user. Decryptable by tlock (drand round) OR by every contact's Shamir share.
+    """The Final Word. One per user. Decryptable by tlock (drand round) OR by every contact's Shamir share.
     The server never holds any share: a disclosure order yields ciphertext and nothing else."""
     owner = models.OneToOneField(User, on_delete=models.CASCADE, related_name="public_note")
     owner_copy_ct = models.BinaryField()           # owner's editable copy, under the vault key
@@ -68,8 +74,9 @@ class PublicNote(models.Model):
     tlock_round = models.BigIntegerField()
     tlock_chain = models.CharField(max_length=64)  # drand chain hash
     shamir_threshold = models.PositiveSmallIntegerField()   # == number of contacts (k-of-k). Server holds no share.
-    body_plain = models.TextField(blank=True)      # filled only on release
-    released_at = models.DateTimeField(null=True, blank=True)
+    body_plain = models.TextField(blank=True)      # the text, filled only on release (envelope: final_word.py)
+    released_at = models.DateTimeField(null=True, blank=True, db_index=True)   # Necropolis order
+    removed_at = models.DateTimeField(null=True, blank=True)  # taken down after a report; kept for appeals
     updated_at = models.DateTimeField(auto_now=True)
 
 
@@ -102,6 +109,24 @@ class ReleaseEvent(models.Model):
     cooling_off_until = models.DateTimeField()
     outcome = models.CharField(max_length=10, blank=True,
                                choices=[("released", "released"), ("vetoed", "vetoed")])
+    resolved_at = models.DateTimeField(null=True, blank=True)
+
+
+class Report(models.Model):
+    """A report about a published Final Word, from the app or the web. The Online Safety Act log:
+    record what was decided in `outcome` and `resolved_at`."""
+    REASONS = {
+        "illegal": "Illegal content",
+        "harassment": "Threats or harassment",
+        "self_harm": "Suicide or self-harm",
+        "alive": "This person isn't dead",
+        "other": "Something else",
+    }
+    note = models.ForeignKey(PublicNote, on_delete=models.CASCADE, related_name="reports")
+    reason = models.CharField(max_length=12, choices=list(REASONS.items()))
+    detail = models.TextField(blank=True, max_length=2000)
+    created_at = models.DateTimeField(auto_now_add=True)
+    outcome = models.CharField(max_length=200, blank=True, help_text="What was decided, and why")
     resolved_at = models.DateTimeField(null=True, blank=True)
 
 

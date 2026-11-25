@@ -41,7 +41,11 @@ export function deriveVaultKey(passphrase: string, salt: Uint8Array): Uint8Array
 // An entry has one stored nonce but up to three ciphertexts, so each field gets its own subkey:
 // no (key, nonce) pair is ever used twice. Fields also can't be swapped for one another.
 type Field = "title" | "body" | "blob";
-const fieldKey = (key: Uint8Array, f: Field) => sodium.crypto_generichash(32, utf8(`antemortem/vault/${f}`), key);
+const subkeys = new WeakMap<Uint8Array, Partial<Record<Field, Uint8Array>>>();
+const fieldKey = (key: Uint8Array, f: Field) => {
+  let m = subkeys.get(key); if (!m) subkeys.set(key, m = {});
+  return m[f] ??= sodium.crypto_generichash(32, utf8(`antemortem/vault/${f}`), key);
+};
 
 export function encryptEntry(key: Uint8Array, title: string, body: string, blob?: Uint8Array) {
   const nonce = sodium.randombytes_buf(24);

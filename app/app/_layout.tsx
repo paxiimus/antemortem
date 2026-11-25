@@ -1,25 +1,38 @@
 import "@/polyfills";   // first, before anything that loads @antemortem/core
 
 import { useEffect, useState } from "react";
+import { AppState } from "react-native";
 import { Stack } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import { useFonts } from "expo-font";
 import { InstrumentSerif_400Regular, InstrumentSerif_400Regular_Italic } from "@expo-google-fonts/instrument-serif";
 import { IBMPlexMono_400Regular, IBMPlexMono_500Medium } from "@expo-google-fonts/ibm-plex-mono";
-import { Provider, useAtom, useAtomValue, useSetAtom } from "jotai";
+import { Provider, useAtom, useSetAtom } from "jotai";
 import { StatusBar } from "expo-status-bar";
 import { api, ApiError, ready, setToken, tokenAtom, userAtom, vaultKeyAtom, type User } from "@antemortem/core";
 import { tokenStore } from "@/platform";
 import { Button, C, F, P, Screen, Title } from "@/ui";
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
+const LOCK_AFTER_MS = 5 * 60_000;
 
 // Access control is declarative (Stack.Protected). Redirecting with router.replace() from an effect
 // can fire before the navigator mounts, which drops the redirect and leaves an empty screen.
 function RootNavigator() {
   const [token, setTok] = useAtom(tokenAtom);
   const setUser = useSetAtom(userAtom);
-  const key = useAtomValue(vaultKeyAtom);
+  const [key, setKey] = useAtom(vaultKeyAtom);
+
+  // The key lives in memory. Drop it after five minutes in the background, so a phone left unlocked
+  // in someone else's hands doesn't come with an open vault.
+  useEffect(() => {
+    let left = 0;
+    const sub = AppState.addEventListener("change", s => {
+      if (s === "background") left = Date.now();
+      else if (s === "active") { if (left && Date.now() - left > LOCK_AFTER_MS) setKey(null); left = 0; }
+    });
+    return () => sub.remove();
+  }, []);
   const [booted, setBooted] = useState(false); const [bootErr, setBootErr] = useState<string | null>(null);
   const [fontsLoaded, fontErr] = useFonts({
     [F.display]: InstrumentSerif_400Regular, [F.displayItalic]: InstrumentSerif_400Regular_Italic,
@@ -31,8 +44,7 @@ function RootNavigator() {
   const boot = async () => {
     setBootErr(null);
     try {
-      await ready;
-      const t = await tokenStore.get();
+      const [, t] = await Promise.all([ready, tokenStore.get()]);
       if (t) {
         setToken(t);
         try { setUser(await api<User>("/me")); setTok(t); }
@@ -72,6 +84,8 @@ function RootNavigator() {
         <Stack.Screen name="(tabs)" />
       </Stack.Protected>
       <Stack.Screen name="c/[token]" />{/* contact flow: no account needed */}
+      <Stack.Screen name="necropolis/index" />{/* public */}
+      <Stack.Screen name="necropolis/[handle]" options={{ animation: "slide_from_right" }} />
     </Stack>
   );
 }

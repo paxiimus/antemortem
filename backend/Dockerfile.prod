@@ -11,7 +11,7 @@ RUN npx tsc && npm prune --omit=dev
 FROM python:3.12-slim
 ARG GIT_SHA=dev
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 APP_VERSION=${GIT_SHA}
-RUN apt-get update && apt-get install -y --no-install-recommends curl nodejs \
+RUN apt-get update && apt-get install -y --no-install-recommends curl nodejs age \
  && rm -rf /var/lib/apt/lists/* && useradd -r -u 1001 app
 WORKDIR /app
 COPY backend/requirements.txt .
@@ -25,4 +25,8 @@ USER app
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s \
   CMD curl -sf http://localhost:8000/api/health/live/ || exit 1
-CMD ["/app/entrypoint.sh", "gunicorn", "antemortem.wsgi:application", "-b", "0.0.0.0:8000", "-w", "2", "--access-logfile", "-"]
+# Gunicorn reads its worker count from WEB_CONCURRENCY (set it in .env to override). No access log:
+# request URLs carry contact and check-in tokens.
+ENV WEB_CONCURRENCY=3
+CMD ["/app/entrypoint.sh", "gunicorn", "antemortem.wsgi:application", "-b", "0.0.0.0:8000", \
+     "--timeout", "30", "--max-requests", "2000", "--max-requests-jitter", "200", "--worker-tmp-dir", "/dev/shm"]

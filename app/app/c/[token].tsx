@@ -21,7 +21,7 @@ export default function Contact() {
     try { await attestDeath(token, view, pass); setPass(""); haptic.ok(); await load(); }
     catch (e) { haptic.fail(); setErr(e instanceof ApiError ? `The server refused that (${e.status}). Try again later.` : "That share passphrase doesn't match."); }
   };
-  const confirmAttest = () => Alert.alert(`Confirm ${name} has died?`, "This starts the release of their last words. They can still cancel it if they're alive.", [
+  const confirmAttest = () => Alert.alert(`Confirm ${name} has died?`, "This starts the release of their Final Word. They can still cancel it if they're alive.", [
     { text: "Cancel", style: "cancel" }, { text: "Confirm", style: "destructive", onPress: attest },
   ]);
   const open = () => { setErr(null); try { setEntries(openContactVault(view, pass)); haptic.ok(); } catch { haptic.fail(); setErr("Wrong vault passphrase."); } };
@@ -44,7 +44,7 @@ export default function Contact() {
         </Card>
       ) : (
         <Card label="Only if they have died" accent="danger">
-          <P>You're listed as one of {name}'s trusted contacts. If they have died, enter the share passphrase they gave you. Your share is unlocked on this phone and sent so their last words can be published.</P>
+          <P>You're listed as one of {name}'s trusted contacts. If they have died, enter the share passphrase they gave you. Your share is unlocked on this phone and sent so their Final Word can be published.</P>
           <Field label="Share passphrase" value={pass} onChangeText={setPass} secureTextEntry autoCorrect={false} hint="Spaces don't matter." />
           <Button title="I confirm they have died" kind="danger" onPress={confirmAttest} disabled={!pass} />
           <Err e={err} />

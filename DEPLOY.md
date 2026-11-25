@@ -1,6 +1,6 @@
 # Deploying Ante Mortem
 
-Local dev, then production on one Hetzner box. Everything here is driven by the `Makefile`; run `make help` for the target list.
+Local dev, then production on a Hetzner CX23 (2 vCPU, 4 GB, 40 GB) of its own. Everything here is driven by the `Makefile`; run `make help` for the target list.
 
 ```
 your machine ── make push-backend ──▶ GHCR image (antemortem-backend:main-<sha>)
@@ -45,7 +45,7 @@ docker compose exec api python manage.py createsuperuser     # admin at /admin/
 
 - With no `POSTMARK_TOKEN`, emails are printed to the `api`/`worker` logs instead of sent: `docker compose logs -f worker`.
 - Code is bind-mounted, so Django reloads on save. The image's built tlock CLI stays available at `/app/crypto`.
-- The public cemetery is at `http://localhost:8000/cemetery/`.
+- The web Necropolis is at `http://localhost:8000/necropolis/`.
 
 ### Tests
 
@@ -102,11 +102,20 @@ python -c "import secrets; print(secrets.token_urlsafe(64))"   # DJANGO_SECRET_K
 python -c "import secrets; print(secrets.token_urlsafe(32))"   # DB_PASSWORD
 ```
 
-Also set `POSTMARK_TOKEN`, `BACKUP_AGE_RECIPIENT` (the `age1…` public key from `backup.key`), and `GHCR_OWNER`. Leave `IOS_APP_ID` and `ANDROID_CERT_FINGERPRINTS` until the app is in the stores (section 5). Delete the unused `app.antemortem.fyi` CORS/CSRF entries if you like; there is no web client.
+Also set `SITE_DOMAIN=antemortem.fyi` (the landing page), `POSTMARK_TOKEN`, `BACKUP_AGE_RECIPIENT` (the `age1…` public key from `backup.key`), and `GHCR_OWNER`. Leave `IOS_APP_ID` and `ANDROID_CERT_FINGERPRINTS` until the app is in the stores (section 5). Delete the unused `app.antemortem.fyi` CORS/CSRF entries if you like; there is no web client.
 
 `.deploy.env` gets `PROD_HOST` once you know the IP.
 
-### 3.3 Provision the box
+### 3.3 Landing page fonts (once)
+
+The landing page serves its own fonts, so visitors never touch Google. Download them once and commit them:
+
+```bash
+make site-fonts && git add site && git commit -m "Self-hosted landing fonts"
+make site        # optional: preview at http://localhost:8080
+```
+
+### 3.4 Provision the box
 
 Run from the machine whose IP is `JUMP_IP`. This creates the firewall, SSH key and server, bootstraps it (ufw, fail2ban, key-only SSH, swap, auto-updates, backup timer), and uploads compose, Caddyfile, scripts and `.env`.
 
@@ -114,13 +123,13 @@ Run from the machine whose IP is `JUMP_IP`. This creates the firewall, SSH key a
 RUN_DEPLOY=0 ./scripts/provision-hetzner.sh
 ```
 
-If `hcloud` rejects the server type, run `hcloud server-type list` and set `DN_SERVER_TYPE`. The script prints the IP; put it in `.deploy.env` as `PROD_HOST`.
+The default server type is `cx23`; if `hcloud` rejects it, run `hcloud server-type list` and set `DN_SERVER_TYPE`. `docker-compose.prod.yml` is sized for 4 GB (memory limits total about 2.7 GB); on a bigger box raise `shared_buffers` and `WEB_CONCURRENCY`. The script prints the IP; put it in `.deploy.env` as `PROD_HOST`.
 
-### 3.4 DNS
+### 3.5 DNS
 
-Add an **A record** `api.antemortem.fyi → <server IP>` now. Caddy needs it, and port 80 reachable, to get the certificate on the first request.
+Add three **A records**, all pointing at the server IP: `api.antemortem.fyi` (the backend), `antemortem.fyi` (the landing page) and `www.antemortem.fyi` (redirects to the bare domain). Do it now: Caddy needs them, and port 80 reachable, to get each certificate on its first request.
 
-### 3.5 First deploy
+### 3.6 First deploy
 
 ```bash
 make deploy-backend NO_CACHE=1 FORCE=1
@@ -128,11 +137,12 @@ make deploy-backend NO_CACHE=1 FORCE=1
 
 This builds the image locally, pushes it, then the box takes a pre-deploy backup, pulls, migrates, restarts and checks health. `FORCE=1` skips the clean-tree check, which needs a git upstream; drop it once the repo is on GitHub. The last step, `make health`, fails until DNS resolves. If that happens, the deploy itself still succeeded: fix DNS and run `make health`.
 
-### 3.6 Finish setup
+### 3.7 Finish setup
 
 ```bash
 make superuser SU_USER=you SU_EMAIL=you@example.com SU_PASSWORD='…'   # lands in shell history; clear it
 make smoke                                                            # black-box check of the public URL
+curl -sI https://antemortem.fyi/ | head -1                            # landing page answers
 make env-check                                                        # required vars present, values hidden
 make ssh                                                              # then, ON the box, as the deploy user:
   rclone config                                                       #   create a remote named r2 (S3 API → R2)
@@ -153,6 +163,7 @@ Restore test: download an `.age` file from R2, decrypt it with `age -d -i backup
 | Undo a bad deploy | `make rollback` (previous image; the deploy also fails loudly on a bad health check) |
 | Changed `.env` on the box | edit it, then `make restart-hard` |
 | Changed compose or Caddyfile | `make sync && make restart-hard` |
+| Changed the landing page | `make deploy-site` (live immediately, no restart) |
 | Migration drift check | `make migrate-check` |
 | One-off Django command | `make manage ARGS='showmigrations'` (non-interactive), `make shell`, `make dbshell` |
 | Backup now | `make backup` (dump kept on the box) / `make backup-offsite` (age-encrypted to R2) |
@@ -163,12 +174,7 @@ Restore test: download an `.age` file from R2, decrypt it with `age -d -i backup
 
 ## 5. Mobile release
 
-1. `npm i -g eas-cli && eas login`, then `cd app && eas init --account <your-username>` (your personal account). `make apk` builds an installable preview APK on your machine against the production API; `make deploy-mobile` does the same on EAS's servers (`PLATFORM=ios` for iOS, uses build minutes). Store builds use `--profile production` and need signing set up with `eas credentials`.
-2. Get the iOS Team ID (Apple developer account) and the Android signing-cert SHA-256 (EAS credentials or Play Console → App signing).
-3. On the box, set in `.env`: `IOS_APP_ID=<TeamID>.com.paxiimus.antemortem`, `ANDROID_CERT_FINGERPRINTS=<sha256,…>`, `IOS_URL`, `ANDROID_URL`; then `make restart-hard`.
-4. Verify the link files the stores check:
-   `curl https://api.antemortem.fyi/.well-known/apple-app-site-association` and `.../assetlinks.json`.
-5. Submit to the stores. Review notes: the app is a vault and a dead man's switch; it is not a will or legal service.
+Store submission (listing copy, privacy answers, review notes, the Play closed-testing rule, and what to set on the server after signing) is in [store/STORE.md](store/STORE.md). In short: `make store-ios` and `make store-android` build on EAS and submit; the first Android upload is manual.
 
 ## 6. If you're not around
 

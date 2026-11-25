@@ -6,8 +6,8 @@ import { C } from "./theme";
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
 /** The check-in seal: a ring that drains toward the due date and refills on "Still here". */
-export function SealRing({ fraction, color, size = 248, stroke = 9, children }: {
-  fraction: number; color: string; size?: number; stroke?: number; children: ReactNode;
+export function SealRing({ fraction, color, size = 248, stroke = 9, paused, children }: {
+  fraction: number; color: string; size?: number; stroke?: number; paused?: boolean; children: ReactNode;
 }) {
   const r = (size - stroke) / 2, circ = 2 * Math.PI * r, mid = size / 2;
   const f = Math.max(0, Math.min(1, fraction));
@@ -23,14 +23,14 @@ export function SealRing({ fraction, color, size = 248, stroke = 9, children }: 
   }, [f, still]);
 
   useEffect(() => {
-    if (still) return;
+    if (still || paused) return;
     const loop = Animated.loop(Animated.sequence([
       Animated.timing(glow, { toValue: 1, duration: 2600, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
       Animated.timing(glow, { toValue: 0, duration: 2600, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
     ]));
     loop.start();
     return () => loop.stop();
-  }, [still]);
+  }, [still, paused]);
 
   const offset = progress.interpolate({ inputRange: [0, 1], outputRange: [circ, 0] });
   const halo = size * 0.78;

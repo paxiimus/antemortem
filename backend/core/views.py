@@ -1,15 +1,17 @@
 from django.conf import settings
-from django.contrib.auth.decorators import login_required
+from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
-from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-from . import release
 from .models import CheckIn, Condolence, Contact, PublicNote, User
 
 
 def checkin(req, token):
+    """GET only asks. Mail providers' link scanners open every URL in an email, and a GET that checked in
+    would keep a dead user alive forever."""
     u = get_object_or_404(User, checkin_token=token)
+    if req.method != "POST":
+        return render(req, "core/checkin.html", {"user": u, "ask": True})
     u.check_in()
     CheckIn.objects.create(user=u, via="email")
     return render(req, "core/checkin.html", {"user": u})
@@ -23,24 +25,31 @@ def handoff(req, token):
                                              "ios_url": settings.IOS_URL, "android_url": settings.ANDROID_URL})
 
 
-def cemetery(req):
-    notes = PublicNote.objects.exclude(released_at=None).select_related("owner").order_by("-released_at")
-    return render(req, "core/cemetery.html", {"notes": notes[:100]})
+def necropolis(req):
+    notes = (PublicNote.objects.exclude(released_at=None).filter(removed_at=None).select_related("owner")
+             .only("released_at", "owner__handle", "owner__display_name").order_by("-released_at"))
+    return render(req, "core/necropolis.html", {"notes": notes[:100]})
 
 
 def memorial(req, handle):
-    owner = get_object_or_404(User, handle=handle)
+    owner = get_object_or_404(User.objects.select_related("public_note"), handle=handle)
     note = getattr(owner, "public_note", None)
-    ctx = {"owner": owner, "note": note if note and note.released_at else None}
+    if not (note and note.released_at):   # don't confirm that a living person has an account
+        raise Http404
+    removed = bool(note.removed_at)
+    ev = owner.release_events.filter(outcome="released").order_by("-resolved_at").first()
+    ctx = {"owner": owner, "removed": removed, "note": note if note and note.released_at and not removed else None,
+           "via_timelock": bool(ev and ev.trigger == "tlock")}
     if ctx["note"]:
         ctx["condolences"] = note.condolences.filter(hidden=False).select_related("author")
     return render(req, "core/memorial.html", ctx)
 
 
-@login_required
 @require_POST
 def condole(req, handle):
-    note = get_object_or_404(PublicNote, owner__handle=handle, released_at__isnull=False)
+    note = get_object_or_404(PublicNote, owner__handle=handle, released_at__isnull=False, removed_at=None)
+    if not req.user.is_authenticated:   # was a 500: an anonymous user can't be a condolence author
+        return redirect("memorial", handle=handle)
     body = req.POST.get("body", "").strip()[:2000]
     if body:
         Condolence.objects.create(note=note, author=req.user, body=body)
@@ -48,9 +57,9 @@ def condole(req, handle):
 
 
 def apple_app_site_association(_):
-    """Universal links: https://<domain>/c/* opens the iOS app."""
+    """Universal links: contact links and Final Words open the iOS app when it's installed."""
     from django.http import JsonResponse
-    return JsonResponse({"applinks": {"apps": [], "details": [{"appID": settings.IOS_APP_ID, "paths": ["/c/*"]}]}})
+    return JsonResponse({"applinks": {"apps": [], "details": [{"appID": settings.IOS_APP_ID, "paths": ["/c/*", "/necropolis/*"]}]}})
 
 
 def assetlinks(_):

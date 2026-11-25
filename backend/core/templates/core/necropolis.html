@@ -1,0 +1,3 @@
+{% extends "core/base.html" %}{% block title %}The Necropolis{% endblock %}{% block body %}<h1>The Necropolis</h1>
+<p><small>Final words, published after their authors died.</small></p>
+{% for n in notes %}<p><a href="/necropolis/{{ n.owner.handle }}">{{ n.owner.display_name|default:n.owner.handle }}</a> <small>{{ n.released_at|date:"Y" }}</small></p>{% empty %}<p>Nobody here yet.</p>{% endfor %}{% endblock %}

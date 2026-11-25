@@ -3,16 +3,18 @@ ciphertext whose key does not exist until the drand round is published, and what
 shares contacts choose to submit after attesting."""
 import base64
 import json
+import logging
 import subprocess
 from datetime import timedelta
 
 from django.conf import settings
 from django.utils import timezone
 
-from . import mail, shamir
+from . import final_word, mail, shamir
 from .models import Condolence, PublicNote, ReleaseEvent, User
 
 QUICKNET_GENESIS, QUICKNET_PERIOD = 1692803367, 3
+log = logging.getLogger(__name__)
 
 
 def current_round(now=None) -> int:
@@ -28,10 +30,17 @@ def open_release(user: User, trigger: str) -> ReleaseEvent:
     ev = ReleaseEvent.objects.create(
         user=user, trigger=trigger,
         cooling_off_until=timezone.now() + timedelta(days=settings.ATTESTATION_COOLING_OFF_DAYS))
-    mail.send(user.email, "Ante Mortem: a release has been started for you",
-              f"Your contacts have reported your death. If this is wrong, log in before "
-              f"{ev.cooling_off_until:%Y-%m-%d} to cancel: {settings.APP_URL}/checkin/{user.checkin_token}")
+    warn_owner(user, ev)
     return ev
+
+
+def warn_owner(user: User, ev: ReleaseEvent):
+    why = ("Every one of your contacts has confirmed your death." if ev.trigger == "attest"
+           else "You haven't checked in, and the time lock on your note has expired.")
+    mail.try_send(user.email, "Ante Mortem: your Final Word is about to be published",
+                  f"{why} Your Final Word will be published and your vault released on "
+                  f"{ev.cooling_off_until:%d %B %Y}.\n\nIf you're alive, check in to cancel: "
+                  f"{settings.APP_URL}/checkin/{user.checkin_token}")
 
 
 def shares_submitted(note: PublicNote) -> list[bytes]:
@@ -39,29 +48,36 @@ def shares_submitted(note: PublicNote) -> list[bytes]:
 
 
 def try_release(user: User) -> bool:
+    """Called once the cooling-off has passed. With no note, every contact's attestation still releases the vault."""
     note = getattr(user, "public_note", None)
-    if not note or note.released_at:
+    if note and note.released_at:
         return False
-    plain = _decrypt_via_shamir(note) or _decrypt_via_tlock(note)
-    if plain is None:
+    if note:
+        plain = _decrypt_via_shamir(note) or _decrypt_via_tlock(note)
+        if plain is None:
+            return False
+        note.body_plain, note.released_at = final_word.decode(plain)["text"], timezone.now()
+        note.save()
+    elif not user.release_events.filter(outcome="", trigger="attest").exists():
         return False
-    note.body_plain, note.released_at = plain, timezone.now()
-    note.save()
     user.status = "released"
     user.save(update_fields=["status"])
     user.release_events.filter(outcome="").update(outcome="released", resolved_at=timezone.now())
     for c in user.contacts.all():
-        mail.send(c.email, f"{user.display_name or user.handle}'s vault is now available",
-                  f"Open in Ante Mortem: {settings.APP_URL}/c/{c.access_token}\n"
-                  f"Memorial: {settings.APP_URL}/cemetery/{user.handle}")
+        memorial = f"\nTheir Final Word: {settings.APP_URL}/necropolis/{user.handle}" if note else ""
+        mail.try_send(c.email, f"{user.display_name or user.handle}'s vault is now available",
+                      f"Open in Ante Mortem: {settings.APP_URL}/c/{c.access_token}{memorial}")
     return True
 
 
 def _decrypt_via_shamir(note):
     shares = shares_submitted(note)
-    if len(shares) < note.shamir_threshold:
+    if not note.shamir_threshold or len(shares) < note.shamir_threshold:
         return None
-    key = shares[0] if note.shamir_threshold == 1 else shamir.combine(shares[: note.shamir_threshold])
+    try:   # shares come from contacts: a duplicate or malformed one must not crash the sweep
+        key = shares[0] if note.shamir_threshold == 1 else shamir.combine(shares[: note.shamir_threshold])
+    except (ValueError, IndexError):
+        return None
     return _aead_open(key, note)
 
 
@@ -69,11 +85,16 @@ def _decrypt_via_tlock(note):
     if current_round() < note.tlock_round:
         return None
     # tlock unwrap lives in the shared TS package; call it via node.
-    out = subprocess.run(
-        ["node", settings.TLOCK_CLI, "tlock-decrypt", note.tlock_chain,
-         base64.b64encode(bytes(note.tlock_wrapped_key)).decode()],
-        capture_output=True, text=True, timeout=60)
+    try:
+        out = subprocess.run(
+            ["node", settings.TLOCK_CLI, "tlock-decrypt", note.tlock_chain,
+             base64.b64encode(bytes(note.tlock_wrapped_key)).decode()],
+            capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        log.exception("tlock CLI failed for note %s", note.pk)
+        return None
     if out.returncode:
+        log.error("tlock CLI exit %s for note %s: %s", out.returncode, note.pk, out.stderr[-500:])
         return None
     return _aead_open(base64.b64decode(out.stdout.strip()), note)
 

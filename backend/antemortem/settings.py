@@ -7,12 +7,15 @@ env = environ.Env(DEBUG=(bool, False))
 SECRET_KEY = env("DJANGO_SECRET_KEY", default="dev")
 DEBUG = env("DEBUG")
 ALLOWED_HOSTS = env.list("ALLOWED_HOSTS", default=["*"])
-APP_URL = env("APP_URL", default="http://localhost:8000")   # public cemetery / email links
+APP_URL = env("APP_URL", default="http://localhost:8000")   # the web Necropolis and links in emails
 APP_VERSION = env("APP_VERSION", default="dev")
 CSRF_TRUSTED_ORIGINS = env.list("CSRF_TRUSTED_ORIGINS", default=[])
 CORS_ALLOWED_ORIGINS = env.list("CORS_ALLOWED_ORIGINS", default=[])
-if env("ANTEMORTEM_ENV", default="") == "production" and not CORS_ALLOWED_ORIGINS:
-    raise RuntimeError("CORS_ALLOWED_ORIGINS must be set in production")
+if env("ANTEMORTEM_ENV", default="") == "production":
+    if not CORS_ALLOWED_ORIGINS:
+        raise RuntimeError("CORS_ALLOWED_ORIGINS must be set in production")
+    if SECRET_KEY in ("dev", "build", "") or DEBUG:
+        raise RuntimeError("Set DJANGO_SECRET_KEY and DEBUG=0 in production")
 
 INSTALLED_APPS = [
     "django.contrib.admin", "django.contrib.auth", "django.contrib.contenttypes",
@@ -50,7 +53,7 @@ if env("DB_NAME", default=""):
         "ENGINE": "django.db.backends.postgresql",
         "NAME": env("DB_NAME"), "USER": env("DB_USER"), "PASSWORD": env("DB_PASSWORD"),
         "HOST": env("DB_HOST", default="db"), "PORT": env("DB_PORT", default="5432"),
-        "CONN_MAX_AGE": env.int("DB_CONN_MAX_AGE", default=60),
+        "CONN_MAX_AGE": env.int("DB_CONN_MAX_AGE", default=60), "CONN_HEALTH_CHECKS": True,
     }}
 else:
     DATABASES = {"default": env.db("DATABASE_URL", default=f"sqlite:///{BASE_DIR}/db.sqlite3")}
@@ -60,6 +63,11 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
     "DEFAULT_THROTTLE_CLASSES": ["rest_framework.throttling.AnonRateThrottle"],
     "DEFAULT_THROTTLE_RATES": {"anon": "60/min"},
+    # Caddy sits in front and overwrites X-Forwarded-For, so the last hop is the client. Without this every
+    # request looks like it comes from Caddy and all visitors share one rate-limit bucket.
+    "NUM_PROXIES": env.int("NUM_PROXIES", default=1),
+    "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"]
+                                + (["rest_framework.renderers.BrowsableAPIRenderer"] if DEBUG else []),
 }
 
 CELERY_BROKER_URL = env("CELERY_BROKER_URL", default="redis://localhost:6379/0")
@@ -68,9 +76,11 @@ CELERY_TIMEZONE = "UTC"
 POSTMARK_TOKEN = env("POSTMARK_TOKEN", default="")
 POSTMARK_STREAM = env("POSTMARK_STREAM", default="antemortem")
 DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", default="noreply@localhost")
+REPORTS_EMAIL = env("REPORTS_EMAIL", default="contact@paxiimus.com")   # where Necropolis reports go
 
 # Release policy
 MAX_VAULT_BLOB_BYTES = 5 * 1024 * 1024
+DATA_UPLOAD_MAX_MEMORY_SIZE = 8 * 1024 * 1024   # a 5 MiB blob is ~6.7 MiB as base64
 ATTESTATION_COOLING_OFF_DAYS = 14
 MIN_TLOCK_MULTIPLIER = 2  # tlock horizon >= this x check-in interval
 IOS_URL = env("IOS_URL", default="https://apps.apple.com/")

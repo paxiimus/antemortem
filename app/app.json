@@ -11,7 +11,10 @@
       "supportsTablet": false,
       "associatedDomains": [
         "applinks:api.antemortem.fyi"
-      ]
+      ],
+      "config": {
+        "usesNonExemptEncryption": true
+      }
     },
     "android": {
       "package": "com.paxiimus.antemortem",
@@ -24,6 +27,11 @@
               "scheme": "https",
               "host": "api.antemortem.fyi",
               "pathPrefix": "/c"
+            },
+            {
+              "scheme": "https",
+              "host": "api.antemortem.fyi",
+              "pathPrefix": "/necropolis"
             }
           ],
           "category": [
@@ -31,23 +39,34 @@
             "DEFAULT"
           ]
         }
-      ]
+      ],
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "monochromeImage": "./assets/monochrome-icon.png",
+        "backgroundColor": "#0e1014"
+      }
     },
     "plugins": [
       "expo-router",
-      "expo-secure-store",
+      [
+        "expo-secure-store",
+        {
+          "faceIDPermission": "Ante Mortem uses Face ID to unlock your vault."
+        }
+      ],
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#0b0b0d"
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 160,
+          "backgroundColor": "#0e1014"
         }
-      ],
-      "expo-status-bar",
-      "expo-font"
+      ]
     ],
     "experiments": {
       "typedRoutes": true
     },
-    "backgroundColor": "#0b0b0d"
+    "backgroundColor": "#0e1014",
+    "icon": "./assets/icon.png"
   }
 }

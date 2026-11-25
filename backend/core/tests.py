@@ -137,3 +137,234 @@ class ContactApiTest(TestCase):
     def test_wrong_token_404(self):
         from django.test import Client
         self.assertEqual(Client().get("/api/c/nope").status_code, 404)
+
+
+class AccountDeletionTest(TestCase):
+    def test_needs_password_then_removes_everything(self):
+        from rest_framework.authtoken.models import Token
+        from rest_framework.test import APIClient
+        u = make_user(); u.set_password("long enough passphrase"); u.save()
+        make_note(u, n_contacts=2)
+        other = make_user(handle="other", email="o@x.io")
+        c = APIClient(); c.credentials(HTTP_AUTHORIZATION="Token " + Token.objects.create(user=u).key)
+
+        self.assertEqual(c.delete("/api/me", {"password": "wrong"}, format="json").status_code, 403)
+        self.assertTrue(User.objects.filter(pk=u.pk).exists())
+
+        self.assertEqual(c.delete("/api/me", {"password": "long enough passphrase"}, format="json").status_code, 204)
+        self.assertFalse(User.objects.filter(pk=u.pk).exists())
+        self.assertEqual(Contact.objects.filter(owner_id=u.pk).count(), 0)
+        self.assertFalse(Token.objects.filter(user_id=u.pk).exists())
+        self.assertTrue(User.objects.filter(pk=other.pk).exists())   # nobody else is touched
+
+
+class TakedownTest(TestCase):
+    def test_removed_note_leaves_cemetery_and_memorial(self):
+        u = make_user()
+        note, _, _ = make_note(u)
+        note.body_plain, note.released_at = "goodbye world", timezone.now()
+        note.save()
+        self.assertContains(self.client.get("/necropolis/ada"), "goodbye world")
+        note.removed_at = timezone.now()
+        note.save()
+        r = self.client.get("/necropolis/ada")
+        self.assertNotContains(r, "goodbye world")
+        self.assertContains(r, "removed after a report")
+        self.assertNotContains(self.client.get("/necropolis/"), "ada")
+
+
+class SweepSafetyTest(TestCase):
+    def test_tlock_backstop_waits_for_cooling_off(self):
+        u = make_user(last_checkin=timezone.now() - timedelta(days=91))
+        note, _, _ = make_note(u)
+        note.tlock_round = 1
+        note.save()
+        with mock.patch("core.release.mail.send"):
+            sweep()
+        u.refresh_from_db(); note.refresh_from_db()
+        self.assertEqual(u.status, "pending")
+        self.assertEqual(u.release_events.get().trigger, "tlock")
+        self.assertIsNone(note.released_at)
+
+    def test_bad_share_does_not_stop_the_sweep(self):
+        a = make_user(handle="a", email="a@x.io")
+        note, contacts, shares = make_note(a)
+        for c in contacts:   # both contacts submit the same share: combine() raises on duplicate x
+            c.attested_at, c.submitted_share = timezone.now(), shares[0]
+            c.save()
+        b = make_user(handle="b", email="b@x.io", last_checkin=timezone.now() - timedelta(days=91))
+        with mock.patch("core.release.mail.send"):
+            ev = release.open_release(a, "attest")
+            ev.cooling_off_until = timezone.now() - timedelta(seconds=1)
+            ev.save()
+            sweep()
+        b.refresh_from_db()
+        self.assertEqual(b.status, "lapsed")
+
+    def test_checkin_discards_submitted_shares(self):
+        u = make_user()
+        _, contacts, shares = make_note(u)
+        for c, s in zip(contacts, shares):
+            c.attested_at, c.submitted_share = timezone.now(), s
+            c.save()
+        with mock.patch("core.release.mail.send"):
+            release.open_release(u, "attest")
+        u.check_in()
+        self.assertFalse(u.contacts.exclude(submitted_share=None).exists())
+        self.assertFalse(u.contacts.exclude(attested_at=None).exists())
+
+    def test_vault_releases_without_a_note(self):
+        u = make_user()
+        c = Contact.objects.create(owner=u, name="c", email="c@x.io", share_ct=b"", share_nonce=b"",
+                                   attested_at=timezone.now())
+        with mock.patch("core.release.mail.send"):
+            ev = release.open_release(u, "attest")
+            ev.cooling_off_until = timezone.now() - timedelta(seconds=1)
+            ev.save()
+            sweep()
+        u.refresh_from_db()
+        self.assertEqual(u.status, "released")
+        self.assertIn("vault", self.client.get(f"/api/c/{c.access_token}").json())
+
+
+class WebTest(TestCase):
+    def test_checkin_link_needs_a_post(self):
+        u = make_user(status="lapsed", last_checkin=timezone.now() - timedelta(days=100))
+        self.assertContains(self.client.get(f"/checkin/{u.checkin_token}"), "I'm still here")
+        u.refresh_from_db()
+        self.assertEqual(u.status, "lapsed")
+        self.client.post(f"/checkin/{u.checkin_token}")
+        u.refresh_from_db()
+        self.assertEqual(u.status, "alive")
+
+    def test_memorial_404_while_alive(self):
+        make_user()
+        self.assertEqual(self.client.get("/necropolis/ada").status_code, 404)
+        self.assertEqual(self.client.get("/necropolis/nobody").status_code, 404)
+
+
+class AuthTest(TestCase):
+    def reg(self, **kw):
+        d = {"email": "Ada@X.io", "handle": "ada", "password": "correct horse", **kw}
+        return self.client.post("/api/auth/register", d, content_type="application/json")
+
+    def test_register_validates_and_normalises(self):
+        self.assertEqual(self.reg(handle="Bad/Handle").status_code, 400)
+        self.assertEqual(self.reg(password="short").status_code, 400)
+        self.assertEqual(self.reg().status_code, 201)
+        self.assertEqual(self.reg(email="ada@x.io", handle="ada2").status_code, 400)   # same email, other case
+        self.assertEqual(self.reg(email="b@x.io").status_code, 400)                    # same handle
+        r = self.client.post("/api/auth/login", {"email": "ADA@x.io", "password": "correct horse"},
+                             content_type="application/json")
+        self.assertEqual(r.status_code, 200)
+
+    def test_email_and_handle_are_fixed(self):
+        tok = self.reg().json()["token"]
+        r = self.client.patch("/api/me", {"handle": "eve", "email": "e@x.io"}, content_type="application/json",
+                              HTTP_AUTHORIZATION=f"Token {tok}")
+        self.assertEqual(r.json()["handle"], "ada")
+        self.assertEqual(r.json()["email"], "ada@x.io")
+
+
+class ResealAndLogoutTest(TestCase):
+    def test_cancelled_release_asks_for_reseal(self):
+        from .serializers import UserSerializer
+        u = make_user()
+        make_note(u)
+        self.assertFalse(UserSerializer(u).data["reseal_needed"])
+        with mock.patch("core.release.mail.send"):
+            release.open_release(u, "attest")
+        u.check_in()
+        self.assertTrue(UserSerializer(u).data["reseal_needed"])
+        u.public_note.save()   # the app re-seals: PUT /note bumps updated_at
+        self.assertFalse(UserSerializer(u).data["reseal_needed"])
+
+    def test_logout_revokes_token(self):
+        from rest_framework.authtoken.models import Token
+        u = make_user()
+        t = Token.objects.create(user=u)
+        h = {"HTTP_AUTHORIZATION": f"Token {t.key}"}
+        self.assertEqual(self.client.post("/api/auth/logout", **h).status_code, 204)
+        self.assertEqual(self.client.get("/api/me", **h).status_code, 401)
+
+
+class PerfTest(TestCase):
+    def test_vault_list_leaves_attachments_out(self):
+        from rest_framework.authtoken.models import Token
+        from .models import VaultEntry
+        u = make_user()
+        e = VaultEntry.objects.create(owner=u, title_ct=b"t", body_ct=b"b", blob_ct=b"x" * 1000, blob_mime="image/jpeg", nonce=b"n" * 24)
+        h = {"HTTP_AUTHORIZATION": f"Token {Token.objects.create(user=u).key}"}
+        self.assertNotIn("blob_ct", self.client.get("/api/vault/", **h).json()[0])
+        self.assertIn("blob_ct", self.client.get(f"/api/vault/{e.id}/", **h).json())
+
+    def test_sweep_queries_stay_flat(self):
+        for i in range(20):   # checked in recently: the database filters them out
+            make_user(handle=f"u{i}", email=f"u{i}@x.io")
+        with self.assertNumQueries(1):
+            sweep()
+
+
+class NecropolisTest(TestCase):
+    def publish(self, handle, text="goodbye", **kw):
+        u = make_user(handle=handle, email=f"{handle}@x.io")
+        note, _, _ = make_note(u)
+        note.body_plain, note.released_at = text, kw.get("at", timezone.now())
+        note.save()
+        return note
+
+    def test_envelope_is_unwrapped_at_release(self):
+        import json
+        u = make_user()
+        note, contacts, shares = make_note(u, text=json.dumps({"v": 1, "text": "the truth", "later": 1}))
+        for c, s in zip(contacts, shares):
+            c.attested_at, c.submitted_share = timezone.now(), s
+            c.save()
+        with mock.patch("core.release.mail.send"):
+            release.open_release(u, "attest")
+            self.assertTrue(release.try_release(u))
+        note.refresh_from_db()
+        self.assertEqual(note.body_plain, "the truth")
+
+    def test_bare_text_from_before_the_envelope_still_reads(self):
+        from .final_word import decode
+        self.assertEqual(decode("plain words")["text"], "plain words")
+        self.assertEqual(decode('{"not": "ours"}')["text"], '{"not": "ours"}')
+
+    def test_list_pages_by_cursor_and_hides_removed(self):
+        now = timezone.now()
+        for i in range(25):
+            self.publish(f"p{i}", at=now - timedelta(minutes=i))
+        gone = self.publish("gone", at=now + timedelta(minutes=1))
+        gone.removed_at = now
+        gone.save()
+        first = self.client.get("/api/necropolis/").json()
+        self.assertEqual(len(first["results"]), 20)
+        self.assertNotIn("gone", [r["handle"] for r in first["results"]])
+        rest = self.client.get("/api/necropolis/", {"before": first["next"]}).json()
+        self.assertEqual(len(rest["results"]), 5)
+        self.assertIsNone(rest["next"])
+
+    def test_detail_and_404s(self):
+        self.publish("ana", text="x" * 400)
+        r = self.client.get("/api/necropolis/ana").json()
+        self.assertEqual(len(r["text"]), 400)
+        self.assertLessEqual(len(r["excerpt"]), 280)
+        self.assertEqual(r["released_via"], "contacts")
+        make_user(handle="alive", email="alive@x.io")
+        self.assertEqual(self.client.get("/api/necropolis/alive").status_code, 404)
+
+    def test_report(self):
+        from .models import Report
+        self.publish("ana")
+        url = "/api/necropolis/ana/report"
+        self.assertEqual(self.client.post(url, {"reason": "nope"}, content_type="application/json").status_code, 400)
+        with mock.patch("core.necropolis.mail.send") as send:
+            r = self.client.post(url, {"reason": "alive", "detail": "saw him yesterday"}, content_type="application/json")
+        self.assertEqual(r.status_code, 202)
+        self.assertEqual(Report.objects.get().reason, "alive")
+        send.assert_called_once()
+
+    def test_old_cemetery_links_redirect(self):
+        r = self.client.get("/cemetery/ana")
+        self.assertEqual((r.status_code, r["Location"]), (301, "/necropolis/ana"))

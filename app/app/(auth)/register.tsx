@@ -2,8 +2,9 @@ import { useState } from "react";
 import { Link } from "expo-router";
 import { useSetAtom } from "jotai";
 import { api, setToken, tokenAtom, userAtom, type User } from "@antemortem/core";
+import { open } from "@/links";
 import { tokenStore } from "@/platform";
-import { Button, C, Em, Err, Eyebrow, Field, haptic, Mono, P, Screen, Title } from "@/ui";
+import { Button, C, Em, Err, Eyebrow, Field, haptic, Mono, P, Row, Screen, Title } from "@/ui";
 
 export default function Register() {
   const [f, setF] = useState({ email: "", handle: "", password: "" }); const [err, setErr] = useState<string | null>(null);
@@ -22,10 +23,15 @@ export default function Register() {
       <Title>Create your <Em>account</Em></Title>
       <P dim>Your handle becomes your public memorial address. Choose one you'd want on a headstone.</P>
       <Field label="Handle" value={f.handle} onChangeText={set("handle")} autoCorrect={false} returnKeyType="next" />
-      <Mono color={C.faint} size={13}>/cemetery/{f.handle || "your-handle"}</Mono>
+      <Mono color={C.faint} size={13}>/necropolis/{f.handle || "your-handle"}</Mono>
       <Field label="Email" value={f.email} onChangeText={set("email")} keyboardType="email-address" autoComplete="email" textContentType="emailAddress" />
       <Field label="Password" value={f.password} onChangeText={set("password")} secureTextEntry autoComplete="new-password" textContentType="newPassword" hint="For signing in. Your vault gets its own passphrase next." />
       <Err e={err} />
+      <P small dim>By creating an account you agree to the terms of use and privacy policy.</P>
+      <Row gap={18}>
+        <Button small kind="quiet" title="Terms" onPress={open("/terms.html")} />
+        <Button small kind="quiet" title="Privacy" onPress={open("/privacy.html")} />
+      </Row>
       <Button title="Create account" onPress={go} disabled={!f.handle || !f.email || !f.password} />
       <Link href="/(auth)/login" style={{ color: C.ember, fontSize: 15, paddingVertical: 8 }}>Have an account? Sign in.</Link>
     </Screen>

@@ -4,16 +4,17 @@
 
 > **Unaudited.** Reviewed by the author only. Don't trust it with anything you can't lose. See [SECURITY.md](SECURITY.md).
 
-A dead man's switch with an end-to-end encrypted vault and last words that nobody — not the server, not your contacts — can read until you're gone. Then they're published, and people can gather round.
+A dead man's switch with an end-to-end encrypted vault and a Final Word that nobody — not the server, not your contacts — can read until you're gone. Then it's published to the Necropolis, and the dead get the final word.
 
 ## Layout
 
 ```
-backend/           Django + DRF + Celery. Stores ciphertext, runs the switch, renders the cemetery.
+backend/           Django + DRF + Celery. Stores ciphertext, runs the switch, serves the Necropolis.
 app/               Expo (iOS + Android) — Expo Router + Jotai. The only client that touches keys.
 packages/core/     App logic: API client, atoms, owner flows (seal/unlock/re-seal), contact flows (attest/open vault).
 packages/crypto/   Shared TS: Argon2id, XChaCha20-Poly1305, Shamir (GF(2^8)), drand tlock.
-site/              Static landing page (one HTML file, no build step).
+site/              Landing page plus privacy, terms, help and account-deletion pages (static, no build step).
+store/             App Store and Google Play listing, privacy answers, review notes, store art.
 docker-compose.yml      Local dev stack.
 docker-compose.prod.yml Caddy (TLS on the box), GHCR image, Celery, Postgres, Redis.
 scripts/                deploy.sh (server), server-bootstrap.sh, provision-hetzner.sh, smoke.
@@ -89,7 +90,7 @@ Universal/app links need `IOS_APP_ID` and `ANDROID_CERT_FINGERPRINTS` in `.env`;
 
 ## Name
 
-Ante Mortem: the legal term for a statement made before death. The check-in button is "Still here". Memorial pages live under `/cemetery/<handle>`. A future paid persona tier would be "the Ghost".
+Ante Mortem: the legal term for a statement made before death. The check-in button is "Still here". Final Words live under `/necropolis/<handle>` (old `/cemetery/` links redirect). A future paid persona tier would be "the Ghost".
 
 ## License
 

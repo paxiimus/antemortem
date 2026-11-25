@@ -1,7 +1,9 @@
-import { useState } from "react";
-import { Text, View } from "react-native";
+import { useCallback, useState } from "react";
+import { useFocusEffect, useRouter } from "expo-router";
+import { Pressable, Text, View } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
 import { useAtom, useAtomValue } from "jotai";
-import { api, contactsAtom, userAtom, type User } from "@antemortem/core";
+import { api, contactsAtom, resealNote, userAtom, vaultKeyAtom, type User } from "@antemortem/core";
 import { SealRing } from "@/seal";
 import type { Tone } from "@/theme";
 import { Button, C, Card, Chip, Em, Err, Eyebrow, F, haptic, P, Row, Screen, Stat, Title } from "@/ui";
@@ -10,14 +12,16 @@ const STATUS: Record<User["status"], { label: string; t: Tone; line: string }> =
   alive: { label: "Alive", t: "ok", line: "All quiet. Nothing is released while you keep checking in." },
   lapsed: { label: "Overdue", t: "warn", line: "You've missed a check-in. Nothing has been released, and one tap fixes it." },
   pending: { label: "Release pending", t: "danger", line: "Your contacts have confirmed your death. Checking in now cancels the release." },
-  released: { label: "Released", t: "mute", line: "Your last words have been published." },
+  released: { label: "Released", t: "mute", line: "Your Final Word has been published." },
 };
 const DAY = 86_400_000;
 const fmt = (d: Date) => d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 
 export default function Home() {
-  const [user, setUser] = useAtom(userAtom); const contacts = useAtomValue(contactsAtom);
+  const [user, setUser] = useAtom(userAtom); const contacts = useAtomValue(contactsAtom); const key = useAtomValue(vaultKeyAtom);
   const [err, setErr] = useState<string | null>(null);
+  const [focused, setFocused] = useState(true); const router = useRouter();
+  useFocusEffect(useCallback(() => { setFocused(true); return () => setFocused(false); }, []));
   if (!user) return null;
 
   const st = STATUS[user.status];
@@ -30,17 +34,30 @@ export default function Home() {
 
   const checkIn = async () => {
     setErr(null);
-    try { setUser(await api<User>("/me/checkin", { method: "POST" })); haptic.ok(); }
-    catch (e: any) { haptic.fail(); setErr(`Check-in failed, so the clock is still running. Try again. ${e.message ?? ""}`); }
+    let u: User;
+    try { u = await api<User>("/me/checkin", { method: "POST" }); setUser(u); haptic.ok(); }
+    catch (e: any) { haptic.fail(); return setErr(`Check-in failed, so the clock is still running. Try again. ${e.message ?? ""}`); }
+    if (u.reseal_needed && key) {   // a release was cancelled: its shares reached the server, so seal under a fresh key
+      try { await resealNote(key, u, contacts); setUser({ ...u, reseal_needed: false }); }
+      catch (e: any) { setErr(`Checked in. Re-sealing your note failed; it's retried next time you unlock. ${e.message ?? ""}`); }
+    }
   };
 
   return (
     <Screen tabs>
-      <Row between><Eyebrow>Ante Mortem</Eyebrow><Chip t={st.t}>{st.label}</Chip></Row>
+      <Row between>
+        <Eyebrow>Ante Mortem</Eyebrow>
+        <Row gap={14}>
+          <Chip t={st.t}>{st.label}</Chip>
+          <Pressable onPress={() => router.push("/settings")} hitSlop={12} accessibilityRole="button" accessibilityLabel="Settings">
+            <Ionicons name="options-outline" size={22} color={C.mute} />
+          </Pressable>
+        </Row>
+      </Row>
       <Title>{user.display_name || user.handle}<Em>.</Em></Title>
 
       <View style={{ alignItems: "center", paddingVertical: 6 }}>
-        <SealRing fraction={overdue ? 1 : days / user.checkin_interval_days} color={ring}>
+        <SealRing fraction={overdue ? 1 : days / user.checkin_interval_days} color={ring} paused={!focused}>
           <Text style={{ fontFamily: F.display, fontSize: 80, lineHeight: 84, color: C.fg }}>{Math.abs(days)}</Text>
           <Eyebrow color={overdue ? C.danger : C.mute}>{unit}</Eyebrow>
         </SealRing>

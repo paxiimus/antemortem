@@ -9,5 +9,33 @@
         Content-Security-Policy "default-src 'self'; script-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
         -Server
     }
+    request_body {
+        max_size 8MB
+    }
     reverse_proxy backend:8000
+}
+
+# Landing page: static files only. No third-party requests (fonts are self-hosted), no inline code.
+{$SITE_DOMAIN} {
+    encode zstd gzip
+    root * /srv/site
+    file_server
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options nosniff
+        Referrer-Policy no-referrer
+        Permissions-Policy "camera=(), microphone=(), geolocation=(), interest-cohort=()"
+        Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+        -Server
+    }
+    @assets path /fonts/* /site.css /site.js /fonts.css
+    header @assets Cache-Control "public, max-age=86400"
+    # Contact and memorial links live on the API host; send stray ones there.
+    redir /c/* https://{$DOMAIN}{uri}
+    redir /necropolis* https://{$DOMAIN}{uri}
+    redir /cemetery/* https://{$DOMAIN}{uri}
+}
+
+www.{$SITE_DOMAIN} {
+    redir https://{$SITE_DOMAIN}{uri} permanent
 }

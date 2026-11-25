@@ -9,7 +9,8 @@ PROD_HOST  ?=
 SSH_KEY    ?= ~/.ssh/antemortem_deploy
 ADMIN_KEY  ?= ~/.ssh/antemortem_admin
 PROD_API   ?= https://api.antemortem.fyi
-APP_DIR    := /opt/antemortem
+SITE_DOMAIN ?= antemortem.fyi
+APP_DIR    ?= /opt/antemortem
 IMAGE      := ghcr.io/$(GHCR_OWNER)/antemortem-backend
 SHA         = $(shell git rev-parse HEAD 2>/dev/null || echo nogit)
 
@@ -47,6 +48,10 @@ android: check-jdk  ## Build + install the dev build on a USB device or emulator
 	cd app && EXPO_PUBLIC_API_URL=$(MOBILE_API) npx expo run:android
 android-clean: check-jdk  ## Same, after regenerating app/android from app.json
 	cd app && npx expo prebuild --clean --platform android && EXPO_PUBLIC_API_URL=$(MOBILE_API) npx expo run:android
+store-android:  ## Play Store bundle on EAS, then submit to the closed-testing track (first upload is manual: STORE.md)
+	cd app && eas build --platform android --profile production --auto-submit
+store-ios:  ## App Store build on EAS (no Mac needed), then submit to App Store Connect
+	cd app && eas build --platform ios --profile production --auto-submit
 apk: check-jdk  ## Installable preview APK built locally (prod API, no EAS minutes)
 	cd app && eas build --platform android --profile preview --local
 
@@ -106,9 +111,19 @@ smoke:  ## Black-box smoke against the public URL
 env-check:  ## Required vars present in the box's .env (no values shown)
 	$(call ops,env-check)
 
+# ── Landing page ─────────────────────────────────────────────────────
+site-fonts:  ## Download the landing page's fonts into site/ once (then commit them)
+	python3 scripts/fetch-site-fonts.py
+site:  ## Preview the landing page at http://localhost:8080
+	cd site && python3 -m http.server 8080
+deploy-site: check-config  ## Upload site/ to the box; Caddy serves it immediately, no restart
+	scp -r -i $(SSH_KEY) site deploy@$(PROD_HOST):$(APP_DIR)/
+	@curl -sfo /dev/null https://$(SITE_DOMAIN)/ && echo "✓ https://$(SITE_DOMAIN)/" || echo "uploaded; https://$(SITE_DOMAIN)/ not answering yet (DNS or first certificate?)"
+
 # ── Sync ─────────────────────────────────────────────────────────────
-sync:  ## Push deploy.sh, smoke, compose, Caddyfile to the box
+sync:  ## Push deploy.sh, smoke, compose, Caddyfile and site/ to the box
 	scp -i $(SSH_KEY) scripts/deploy.sh scripts/post-deploy-smoke.sh docker-compose.prod.yml Caddyfile deploy@$(PROD_HOST):$(APP_DIR)/
+	scp -r -i $(SSH_KEY) site deploy@$(PROD_HOST):$(APP_DIR)/
 	$(call remote,chmod +x deploy.sh post-deploy-smoke.sh)
 	@echo "compose/Caddyfile changes need: make restart-hard"
 

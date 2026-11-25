@@ -19,12 +19,13 @@ export default function Login() {
     <Screen>
       <Eyebrow color={C.faint}>ante mortem, adj. · made before death</Eyebrow>
       <Title size={52}>Ante Mortem<Em>.</Em></Title>
-      <P dim>Last words, sealed until you're gone. Sign in, then your vault passphrase unlocks everything on this phone.</P>
+      <P dim>Have the final word. Sealed on your phone, published to the Necropolis when you're gone. Sign in, then your vault passphrase unlocks everything here.</P>
       <Field label="Email" value={email} onChangeText={setEmail} keyboardType="email-address" autoComplete="email" textContentType="emailAddress" returnKeyType="next" />
       <Field label="Password" value={password} onChangeText={setPassword} secureTextEntry autoComplete="password" textContentType="password" onSubmitEditing={go} returnKeyType="go" />
       <Err e={err} />
       <Button title="Sign in" onPress={go} disabled={!email || !password} />
       <Link href="/(auth)/register" style={{ color: C.ember, fontSize: 15, paddingVertical: 8 }}>No account? Create one.</Link>
+      <Link href="/necropolis" style={{ color: C.mute, fontSize: 15, paddingVertical: 8 }}>Read the Necropolis</Link>
     </Screen>
   );
 }

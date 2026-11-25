@@ -1,6 +1,7 @@
 {
   "cli": {
-    "version": ">= 12.0.0"
+    "version": ">= 12.0.0",
+    "appVersionSource": "remote"
   },
   "build": {
     "development": {
@@ -13,7 +14,8 @@
     "preview": {
       "distribution": "internal",
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://api.antemortem.fyi"
+        "EXPO_PUBLIC_API_URL": "https://api.antemortem.fyi",
+        "EXPO_PUBLIC_SITE_URL": "https://antemortem.fyi"
       },
       "android": {
         "buildType": "apk"
@@ -21,8 +23,19 @@
     },
     "production": {
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://api.antemortem.fyi"
-      }
+        "EXPO_PUBLIC_API_URL": "https://api.antemortem.fyi",
+        "EXPO_PUBLIC_SITE_URL": "https://antemortem.fyi"
+      },
+      "autoIncrement": true
+    }
+  },
+  "submit": {
+    "production": {
+      "android": {
+        "track": "alpha",
+        "releaseStatus": "completed"
+      },
+      "ios": {}
     }
   }
 }
