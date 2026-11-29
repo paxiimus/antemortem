@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """App icons and Play Store art: python3 scripts/make-store-art.py (needs Pillow, plus the Lora and
 DejaVu Sans Mono fonts for the feature graphic; paths below are Debian/Ubuntu's).
-Writes app/assets/{icon,adaptive-icon,monochrome-icon,splash-icon}.png and store/*.png."""
+Writes app/assets/{icon,adaptive-icon,monochrome-icon,splash-icon}.png and deploy/store/*.png."""
 # The check-in seal from the Home screen: an ember ring, drained at the top, around an ember dot.
 import pathlib
 from PIL import Image, ImageDraw, ImageFont
 ROOT = str(pathlib.Path(__file__).resolve().parent.parent) + "/"
+pathlib.Path(ROOT, "deploy/store").mkdir(parents=True, exist_ok=True)   # gitignored: absent on a fresh clone
 BG, EMBER, TRACK, FG = (14, 16, 20, 255), (255, 124, 72, 255), (38, 42, 51, 255), (236, 233, 227, 255)
 SS = 4  # supersample
 
@@ -31,7 +32,7 @@ seal(1024, 330, 70, 58, bg=BG).convert("RGB").save(out + "icon.png")            
 seal(1024, 236, 52, 42).save(out + "adaptive-icon.png")                                     # Android foreground, inside the 66% safe zone
 seal(1024, 236, 52, 42, ring=(255, 255, 255, 255), track=None).save(out + "monochrome-icon.png")  # Android 13+ themed icons
 seal(1024, 300, 60, 50).save(out + "splash-icon.png")
-seal(512, 165, 35, 29, bg=BG).save(ROOT + "store/play-icon-512.png")              # Play listing hi-res icon
+seal(512, 165, 35, 29, bg=BG).save(ROOT + "deploy/store/play-icon-512.png")              # Play listing hi-res icon
 
 # Play feature graphic 1024x500: seal left, wordmark right
 W, H = 1024, 500
@@ -49,7 +50,7 @@ d.text((470 * SS, 176 * SS), "Ante Mortem", font=serif, fill=FG)
 tw = d.textlength("Ante Mortem", font=serif)
 d.text((470 * SS + tw, 176 * SS), ".", font=serif, fill=EMBER)
 d.text((474 * SS, 300 * SS), "HAVE THE FINAL WORD", font=mono, fill=(154, 160, 171, 255))
-fg.resize((W, H), Image.LANCZOS).convert("RGB").save(ROOT + "store/feature-graphic.png")
+fg.resize((W, H), Image.LANCZOS).convert("RGB").save(ROOT + "deploy/store/feature-graphic.png")
 
-for f in ["app/assets/icon.png", "app/assets/adaptive-icon.png", "app/assets/monochrome-icon.png", "app/assets/splash-icon.png", "store/play-icon-512.png", "store/feature-graphic.png"]:
+for f in ["app/assets/icon.png", "app/assets/adaptive-icon.png", "app/assets/monochrome-icon.png", "app/assets/splash-icon.png", "deploy/store/play-icon-512.png", "deploy/store/feature-graphic.png"]:
     im = Image.open(ROOT + f); print(f"{f:32} {im.size} {im.mode}")

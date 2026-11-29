@@ -48,7 +48,7 @@ android: check-jdk  ## Build + install the dev build on a USB device or emulator
 	cd app && EXPO_PUBLIC_API_URL=$(MOBILE_API) npx expo run:android
 android-clean: check-jdk  ## Same, after regenerating app/android from app.json
 	cd app && npx expo prebuild --clean --platform android && EXPO_PUBLIC_API_URL=$(MOBILE_API) npx expo run:android
-store-android:  ## Play Store bundle on EAS, then submit to the closed-testing track (first upload is manual: STORE.md)
+store-android:  ## Play Store bundle on EAS, then submit to the closed-testing track (first upload is manual: deploy/store/STORE.md)
 	cd app && eas build --platform android --profile production --auto-submit
 store-ios:  ## App Store build on EAS (no Mac needed), then submit to App Store Connect
 	cd app && eas build --platform ios --profile production --auto-submit
