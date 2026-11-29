@@ -1,8 +1,11 @@
 // Thin adapter over @antemortem/crypto for app flows. All plaintext stays here, in memory.
-import { ready, sodium, deriveVaultKey, encryptEntry, decryptEntry, sealNote, unwrapShare, b64, unb64, utf8, unutf8 } from "@antemortem/crypto";
+import {
+  ready, sodium, deriveVaultKey, encryptEntry, decryptEntry, sealNote, unwrapShare, b64, unb64, utf8, unutf8,
+  wrapKey, unwrapKey, ownerWrapKey, grantKey, newEntryKey,
+} from "@antemortem/crypto";
 import { api, ApiError } from "./api.ts";
 import { decodeFinalWord, encodeFinalWord } from "./necropolis.ts";
-import type { Contact, Entry, User } from "./state.ts";
+import type { Access, Contact, Entry, User } from "./state.ts";
 
 export { ready, deriveVaultKey, encryptEntry, decryptEntry };
 
@@ -44,15 +47,63 @@ export async function resealNote(vaultKey: Uint8Array, user: User, contacts: Con
   if (n) await publishNote(vaultKey, user, contacts, decryptOwnerCopy(vaultKey, n));
 }
 
-export const readEntries = (vaultKey: Uint8Array, entries: Entry[]) =>
-  entries.map(e => ({ id: e.id, updated_at: e.updated_at, ...decryptEntry(vaultKey, e) }));
+// --- Vault entries. Each has its own key, wrapped for the owner and for each contact who may open it.
+const grantsFor = (vaultKey: Uint8Array, dek: Uint8Array, contacts: Contact[], a: Access) =>
+  (a.everyone ? contacts : contacts.filter(c => a.contacts.includes(c.id)))
+    .map(c => ({ contact: c.id, key_ct: wrapKey(dek, grantKey(contactPassphrase(vaultKey, c.id))) }));
+const accessFields = (a: Access) => ({
+  everyone: a.everyone, release: a.release,
+  release_on: a.release === "date" ? a.release_on : null,
+  release_delay_days: a.release === "after_death" ? a.release_delay_days : null,
+});
 
-// --- Contact side. The contact has: the access token (from the email link), the share passphrase
-// (from the owner, offline), and after release the owner's vault passphrase (same channel).
+/** A new entry, ready to POST to /vault/. */
+export function sealEntry(vaultKey: Uint8Array, contacts: Contact[], title: string, body: string, a: Access) {
+  const dek = newEntryKey();
+  return { ...encryptEntry(dek, title, body), owner_key_ct: wrapKey(dek, ownerWrapKey(vaultKey)),
+           ...accessFields(a), grants: grantsFor(vaultKey, dek, contacts, a) };
+}
+
+/** The entry's own key. Entries from before per-entry keys are under the vault key itself. */
+export const entryKey = (vaultKey: Uint8Array, e: Pick<Entry, "owner_key_ct">) =>
+  e.owner_key_ct ? unwrapKey(e.owner_key_ct, ownerWrapKey(vaultKey)) : vaultKey;
+
+export const readEntries = (vaultKey: Uint8Array, entries: Entry[]) => entries.map(e => ({
+  id: e.id, updated_at: e.updated_at, legacy: !e.owner_key_ct,
+  access: { everyone: e.everyone, contacts: e.contacts, release: e.release, release_on: e.release_on, release_delay_days: e.release_delay_days } as Access,
+  ...decryptEntry(entryKey(vaultKey, e), e),
+}));
+export type OpenEntry = ReturnType<typeof readEntries>[number];
+
+/** Change who can open an entry, and when. Grants are rewrapped for the new set of contacts. */
+export function setAccess(vaultKey: Uint8Array, contacts: Contact[], e: Entry, a: Access) {
+  const dek = entryKey(vaultKey, e);
+  return api<Entry>(`/vault/${e.id}/`, { method: "PATCH", json: { ...accessFields(a), grants: grantsFor(vaultKey, dek, contacts, a) } });
+}
+
+/** A new contact gets every entry addressed to everyone. */
+export async function grantEveryoneEntries(vaultKey: Uint8Array, contact: Contact) {
+  const k = grantKey(contactPassphrase(vaultKey, contact.id));
+  const grants = (await api<Entry[]>("/vault/")).filter(e => e.everyone && e.owner_key_ct)
+    .map(e => ({ entry: e.id, key_ct: wrapKey(entryKey(vaultKey, e), k) }));
+  if (grants.length) await api(`/contacts/${contact.id}/grants/`, { method: "POST", json: { grants } });
+}
+
+/** Re-encrypt entries from before per-entry keys, so contacts can open them. Addressed to everyone. */
+export async function upgradeLegacy(vaultKey: Uint8Array, contacts: Contact[], entries: OpenEntry[]) {
+  const all: Access = { everyone: true, contacts: [], release: "death", release_on: null, release_delay_days: null };
+  return Promise.all(entries.filter(e => e.legacy).map(e =>
+    api<Entry>(`/vault/${e.id}/`, { method: "PATCH", json: sealEntry(vaultKey, contacts, e.title, e.body, all) })));
+}
+
+// --- Contact side. The contact has two things: the access token (from the email link) and the share
+// passphrase (from the owner, offline). The passphrase confirms a death and opens what's addressed to them.
+export type GrantedEntry = { title_ct: string; body_ct: string; nonce: string; key_ct: string };
 export type ContactView = {
-  owner: { handle: string; display_name: string; status: User["status"]; kdf_salt: string };
+  owner: { handle: string; display_name: string; status: User["status"] };
   contact: { name: string; attested_at: string | null; share_ct: string; share_nonce: string };
-  vault?: Entry[];
+  vault?: GrantedEntry[];          // what this contact can open now
+  later?: { opens_on: string }[];  // more that opens later (shown once the owner has died)
 };
 export const fetchContactView = (token: string) => api<ContactView>(`/c/${token}`);
 
@@ -62,7 +113,8 @@ export async function attestDeath(token: string, view: ContactView, sharePassphr
   return api<{ attested_at: string; owner_status: User["status"] }>(`/c/${token}/attest`, { method: "POST", json: { share } });
 }
 
-export function openContactVault(view: ContactView, vaultPassphrase: string) {
-  const key = deriveVaultKey(vaultPassphrase, unb64(view.owner.kdf_salt));
-  return readEntries(key, view.vault ?? []);
+/** Throws if the passphrase is wrong. */
+export function openContactVault(view: ContactView, sharePassphrase: string) {
+  const k = grantKey(sharePassphrase);
+  return (view.vault ?? []).map(e => decryptEntry(unwrapKey(e.key_ct, k), e));
 }

@@ -24,7 +24,16 @@ export default function Contact() {
   const confirmAttest = () => Alert.alert(`Confirm ${name} has died?`, "This starts the release of their Final Word. They can still cancel it if they're alive.", [
     { text: "Cancel", style: "cancel" }, { text: "Confirm", style: "destructive", onPress: attest },
   ]);
-  const open = () => { setErr(null); try { setEntries(openContactVault(view, pass)); haptic.ok(); } catch { haptic.fail(); setErr("Wrong vault passphrase."); } };
+  const open = () => { setErr(null); try { setEntries(openContactVault(view, pass)); haptic.ok(); } catch { haptic.fail(); setErr("That share passphrase doesn't open it."); } };
+  const fmt = (s: string) => new Date(`${s}T00:00:00Z`).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+  const waiting = view.vault && view.vault.length > 0 && !entries;
+  const opener = (
+    <>
+      <Field label="Share passphrase" value={pass} onChangeText={setPass} secureTextEntry autoCorrect={false} hint="The one they gave you. Spaces don't matter." />
+      <Button title="Open" onPress={open} disabled={!pass} />
+      <Err e={err} />
+    </>
+  );
 
   return (
     <Screen>
@@ -33,10 +42,16 @@ export default function Contact() {
 
       {view.owner.status === "released" ? (
         <Card label="Released" accent="ember">
-          <P>Their vault has been released to you. Enter the vault passphrase they gave you. It's decrypted here on this phone, and nothing is sent anywhere.</P>
-          <Field label="Vault passphrase" value={pass} onChangeText={setPass} secureTextEntry />
-          <Button title="Open vault" onPress={open} disabled={!pass} />
-          <Err e={err} />
+          {view.vault?.length
+            ? <P>{name} left you {view.vault.length === 1 ? "something" : `${view.vault.length} things`}. It's decrypted here on this phone, and nothing is sent anywhere.</P>
+            : <P dim>Nothing has opened for you yet.</P>}
+          {waiting && opener}
+          {!!view.later?.length && <P small dim>More opens later: {view.later.map(l => fmt(l.opens_on)).join(", ")}. We'll email you.</P>}
+        </Card>
+      ) : waiting ? (
+        <Card label="Opened for you today" accent="ember">
+          <P>{name} asked for this to reach you today. It's decrypted here on this phone, and nothing is sent anywhere.</P>
+          {opener}
         </Card>
       ) : view.contact.attested_at ? (
         <Card label="Your confirmation" right={<Chip t="danger">Recorded</Chip>}>

@@ -30,7 +30,7 @@ const enc = (pt: Uint8Array, key: Uint8Array) => {
 const dec = (ct: Uint8Array, nonce: Uint8Array, key: Uint8Array) =>
   sodium.crypto_aead_xchacha20poly1305_ietf_decrypt(null, ct, NO_AD, nonce, key);
 
-// --- Vault key: Argon2id(passphrase, salt). The same key is the "recovery key" given to contacts.
+// --- Vault key: Argon2id(passphrase, salt). Never leaves the owner's phone.
 // Argon2id, opslimit 3, 256 MiB (libsodium's MODERATE). Written as numbers so it doesn't depend on
 // the React Native binding exporting the named constants. Changing these breaks every existing vault.
 const ARGON2ID13 = 2, OPS = 3, MEM = 256 * 1024 * 1024;
@@ -59,6 +59,27 @@ export function decryptEntry(key: Uint8Array, e: { title_ct: string; body_ct: st
   return { title: unutf8(dec(unb64(e.title_ct), nonce, fieldKey(key, "title"))),
            body: unutf8(dec(unb64(e.body_ct), nonce, fieldKey(key, "body"))) };
 }
+
+// --- Per-entry keys. Each vault entry is encrypted (encryptEntry above) under its own random key.
+// That key is wrapped once for the owner, under a subkey of the vault key, and once for each contact
+// allowed to read the entry, under a key derived from that contact's share passphrase. Contacts never
+// need the owner's passphrase, and each one gets only what's addressed to them.
+// Wrapped form: base64(nonce(24) || ciphertext(32 + 16)).
+export function wrapKey(key: Uint8Array, wrappingKey: Uint8Array) {
+  const { ct, nonce } = enc(key, wrappingKey);
+  const out = new Uint8Array(24 + ct.length); out.set(nonce); out.set(ct, 24);
+  return b64(out);
+}
+export function unwrapKey(wrapped: string, wrappingKey: Uint8Array) {
+  const u = unb64(wrapped);
+  return dec(u.slice(24), u.slice(0, 24), wrappingKey);   // throws on the wrong key
+}
+export const ownerWrapKey = (vaultKey: Uint8Array) => sodium.crypto_generichash(32, utf8("antemortem/vault/owner-wrap"), vaultKey);
+// The share passphrase is 256 bits of key material (see shareKey below), so a keyed hash is enough.
+// Spaces are ignored: the app shows it in groups of four.
+export const grantKey = (sharePassphrase: string) =>
+  sodium.crypto_generichash(32, utf8(sharePassphrase.replace(/\s+/g, "")), utf8("antemortem/vault-grant"));
+export const newEntryKey = () => sodium.randombytes_buf(32);
 
 // --- Public note: random key K. Body under K. K is (a) tlocked to a drand round and
 // (b) Shamir-split k-of-k across contacts only. The server holds no share and cannot recover K.

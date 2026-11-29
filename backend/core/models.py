@@ -1,5 +1,5 @@
 import secrets
-from datetime import timedelta
+from datetime import datetime, time, timedelta, timezone as dt_timezone
 
 from django.conf import settings
 from django.contrib.auth.models import AbstractUser
@@ -26,6 +26,7 @@ class User(AbstractUser):
     checkin_token = models.CharField(max_length=64, default=token, db_index=True)  # one-click email check-in
     nags_sent = models.PositiveSmallIntegerField(default=0)         # overdue reminders sent this lapse
     contacts_alerted_at = models.DateTimeField(null=True, blank=True)  # contacts asked "has anyone heard from them?"
+    released_at = models.DateTimeField(null=True, blank=True)          # when the release happened; starts "after I die" timers
 
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = ["username"]
@@ -51,15 +52,47 @@ class User(AbstractUser):
 
 
 class VaultEntry(models.Model):
-    """Private vault. Encrypted client-side under the user's vault key."""
+    """Private vault. Each entry is encrypted client-side under its own key, which is wrapped for the owner
+    (owner_key_ct) and for each contact who may open it (VaultGrant). Entries from before per-entry keys
+    have no owner_key_ct and are encrypted under the vault key itself; the app upgrades them on unlock."""
+    RELEASES = [("death", "when the owner dies"), ("date", "on a date"), ("after_death", "a while after the owner dies")]
     owner = models.ForeignKey(User, on_delete=models.CASCADE, related_name="vault")
     title_ct = models.BinaryField()
     body_ct = models.BinaryField()
     blob_ct = models.BinaryField(null=True, blank=True)
     blob_mime = models.CharField(max_length=80, blank=True)
     nonce = models.BinaryField(max_length=24)
+    owner_key_ct = models.BinaryField(null=True, blank=True)
+    everyone = models.BooleanField(default=True)   # contacts added later get it too
+    release = models.CharField(max_length=12, choices=RELEASES, default="death")
+    release_on = models.DateField(null=True, blank=True)                     # release == "date"
+    release_delay_days = models.PositiveIntegerField(null=True, blank=True)  # release == "after_death"
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    def opens_at(self, owner=None):
+        """When this entry becomes available to its contacts, or None if that isn't known yet."""
+        o = owner or self.owner
+        if self.release == "date":
+            return datetime.combine(self.release_on, time.min, tzinfo=dt_timezone.utc) if self.release_on else None
+        if o.status != "released":
+            return None
+        # Released before released_at existed: count from the epoch, so everything opens.
+        at = o.released_at or datetime(1970, 1, 1, tzinfo=dt_timezone.utc)
+        delay = (self.release_delay_days or 0) if self.release == "after_death" else 0
+        return at + timedelta(days=delay)
+
+
+class VaultGrant(models.Model):
+    """One contact's copy of an entry's key, wrapped under a key from their share passphrase. The server
+    can't unwrap it. It's served only once the entry opens (see VaultEntry.opens_at)."""
+    entry = models.ForeignKey(VaultEntry, on_delete=models.CASCADE, related_name="grants")
+    contact = models.ForeignKey("Contact", on_delete=models.CASCADE, related_name="grants")
+    key_ct = models.BinaryField()
+    notified_at = models.DateTimeField(null=True, blank=True)   # contact emailed that a timed entry opened
+
+    class Meta:
+        unique_together = [("entry", "contact")]
 
 
 class PublicNote(models.Model):

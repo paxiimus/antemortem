@@ -244,6 +244,12 @@ class WebTest(TestCase):
 
 
 class AuthTest(TestCase):
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()   # throttle history persists between tests
+        p = mock.patch("core.api.RegisterThrottle.rate", "100/min")
+        p.start(); self.addCleanup(p.stop)
+
     def reg(self, **kw):
         d = {"email": "Ada@X.io", "handle": "ada", "password": "correct horse", **kw}
         return self.client.post("/api/auth/register", d, content_type="application/json")
@@ -395,3 +401,165 @@ class NecropolisEdgeTest(TestCase):
         n.save()
         r = self.client.post("/api/necropolis/ada/report", "[1, 2]", content_type="application/json")
         self.assertEqual(r.status_code, 400)
+
+
+class StorageCapsTest(TestCase):
+    def setUp(self):
+        from rest_framework.authtoken.models import Token
+        self.u = make_user()
+        self.h = {"HTTP_AUTHORIZATION": f"Token {Token.objects.create(user=self.u).key}"}
+
+    def post(self, url, d):
+        return self.client.post(url, d, content_type="application/json", **self.h)
+
+    def entry(self, body=b"b", **kw):
+        import base64
+        e = lambda b: base64.b64encode(b).decode()
+        return {"title_ct": e(b"t"), "body_ct": e(body), "nonce": e(b"n" * 24), **kw}
+
+    def test_vault_field_and_blob_caps(self):
+        self.assertEqual(self.post("/api/vault/", self.entry()).status_code, 201)
+        self.assertEqual(self.post("/api/vault/", self.entry(body=b"x" * (65 * 1024))).status_code, 400)
+        r = self.post("/api/vault/", self.entry(blob_ct="eA=="))
+        self.assertIn("aren't supported", str(r.json()))
+
+    def test_vault_entry_count_cap(self):
+        with self.settings(MAX_VAULT_ENTRIES=2):
+            for _ in range(2):
+                self.assertEqual(self.post("/api/vault/", self.entry()).status_code, 201)
+            self.assertEqual(self.post("/api/vault/", self.entry()).status_code, 400)
+
+    def test_contact_cap(self):
+        with self.settings(MAX_CONTACTS=1):
+            c = {"name": "a", "email": "a@x.io", "share_ct": "", "share_nonce": ""}
+            self.assertEqual(self.post("/api/contacts/", c).status_code, 201)
+            self.assertEqual(self.post("/api/contacts/", {**c, "email": "b@x.io"}).status_code, 400)
+
+    def test_low_disk_refuses_new_data_but_not_check_ins(self):
+        with mock.patch("core.limits.free_bytes", return_value=0):
+            self.assertEqual(self.post("/api/vault/", self.entry()).status_code, 507)
+            self.assertEqual(self.post("/api/me/checkin", {}).status_code, 200)
+            self.assertEqual(self.client.get("/api/vault/", **self.h).status_code, 200)
+
+
+class GrantSetup:
+    """Per-contact entries and release conditions. Ciphertext here is opaque bytes: the server never decrypts it."""
+    def setUp(self):
+        from rest_framework.authtoken.models import Token
+        self.u = make_user()
+        self.ana = Contact.objects.create(owner=self.u, name="Ana", email="ana@x.io", share_ct=b"", share_nonce=b"")
+        self.ben = Contact.objects.create(owner=self.u, name="Ben", email="ben@x.io", share_ct=b"", share_nonce=b"")
+        self.h = {"HTTP_AUTHORIZATION": f"Token {Token.objects.create(user=self.u).key}"}
+
+    def entry(self, grants, **kw):
+        import base64
+        e = lambda b: base64.b64encode(b).decode()
+        d = {"title_ct": e(b"t"), "body_ct": e(b"b"), "nonce": e(b"n" * 24), "owner_key_ct": e(b"k" * 72),
+             "everyone": False, "grants": [{"contact": c.id, "key_ct": e(b"g" * 72)} for c in grants], **kw}
+        return self.client.post("/api/vault/", d, content_type="application/json", **self.h)
+
+    def view(self, c):
+        return self.client.get(f"/api/c/{c.access_token}").json()
+
+    def release(self, days_ago=0):
+        self.u.status, self.u.released_at = "released", timezone.now() - timedelta(days=days_ago)
+        self.u.save()
+
+
+class VaultGrantTest(GrantSetup, TestCase):
+    def test_only_addressed_contacts_get_an_entry(self):
+        r = self.entry([self.ana])
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual(r.json()["contacts"], [self.ana.id])
+        self.release()
+        self.assertEqual(len(self.view(self.ana)["vault"]), 1)
+        self.assertEqual(self.view(self.ben)["vault"], [])
+
+    def test_nothing_before_release(self):
+        self.entry([self.ana])
+        self.assertNotIn("vault", self.view(self.ana))
+
+    def test_grants_to_someone_elses_contact_are_refused(self):
+        other = make_user(handle="eve", email="eve@x.io")
+        stranger = Contact.objects.create(owner=other, name="S", email="s@x.io", share_ct=b"", share_nonce=b"")
+        self.assertEqual(self.entry([stranger]).status_code, 400)
+
+    def test_dated_entry_opens_on_its_date_even_while_alive(self):
+        from datetime import date
+        self.entry([self.ana], release="date", release_on=str(date.today() + timedelta(days=1)))
+        self.assertNotIn("vault", self.view(self.ana))
+        with mock.patch("django.utils.timezone.now", return_value=timezone.now() + timedelta(days=2)):
+            self.assertEqual(len(self.view(self.ana)["vault"]), 1)
+        self.assertEqual(self.entry([self.ana], release="date", release_on="2000-01-01").status_code, 400)
+
+    def test_after_death_waits_for_the_delay(self):
+        self.entry([self.ana], release="after_death", release_delay_days=30)
+        self.release(days_ago=10)
+        v = self.view(self.ana)
+        self.assertEqual((v["vault"], len(v["later"])), ([], 1))
+        self.release(days_ago=31)
+        self.assertEqual(len(self.view(self.ana)["vault"]), 1)
+
+    def test_letters_are_delivered_once(self):
+        from datetime import date
+        from .tasks import deliver_letters
+        self.entry([self.ana], release="date", release_on=str(date.today()))
+        with mock.patch("core.tasks.mail.send") as send:
+            deliver_letters(); deliver_letters()
+        self.assertEqual(send.call_count, 1)
+        self.assertEqual(send.call_args.args[0], "ana@x.io")
+
+    def test_new_contact_gets_grants_and_patch_replaces_them(self):
+        import base64
+        eid = self.entry([self.ana]).json()["id"]
+        g = [{"entry": eid, "key_ct": base64.b64encode(b"x" * 72).decode()}]
+        r = self.client.post(f"/api/contacts/{self.ben.id}/grants/", {"grants": g}, content_type="application/json", **self.h)
+        self.assertEqual(r.status_code, 204)
+        self.assertEqual(sorted(self.client.get("/api/vault/", **self.h).json()[0]["contacts"]), sorted([self.ana.id, self.ben.id]))
+        r = self.client.patch(f"/api/vault/{eid}/", {"grants": []}, content_type="application/json", **self.h)
+        self.assertEqual(r.json()["contacts"], [])
+
+    def test_release_sets_released_at(self):
+        note, contacts, shares = make_note(self.u, n_contacts=1)
+        Contact.objects.filter(pk=contacts[0].pk).update(attested_at=timezone.now(), submitted_share=shares[0])
+        self.ana.delete(); self.ben.delete()
+        with mock.patch("core.release.mail.send"):
+            release.open_release(self.u, "attest")
+            self.assertTrue(release.try_release(self.u))
+        self.u.refresh_from_db()
+        self.assertIsNotNone(self.u.released_at)
+
+
+class VaultGrantEdgeTest(GrantSetup, TestCase):
+    def test_released_before_released_at_existed_still_opens(self):
+        self.entry([self.ana])
+        self.u.status, self.u.released_at = "released", None
+        self.u.save()
+        self.assertEqual(len(self.view(self.ana)["vault"]), 1)
+
+    def test_changing_access_keeps_delivery_record(self):
+        import base64
+        from datetime import date
+        from .models import VaultGrant
+        from .tasks import deliver_letters
+        eid = self.entry([self.ana], release="date", release_on=str(date.today())).json()["id"]
+        with mock.patch("core.tasks.mail.send"):
+            deliver_letters()
+        k = base64.b64encode(b"g" * 72).decode()
+        self.client.patch(f"/api/vault/{eid}/", {"grants": [{"contact": self.ana.id, "key_ct": k}, {"contact": self.ben.id, "key_ct": k}]},
+                          content_type="application/json", **self.h)
+        with mock.patch("core.tasks.mail.send") as send:
+            deliver_letters()
+        self.assertEqual([c.args[0] for c in send.call_args_list], ["ben@x.io"])   # only the new contact
+        self.assertIsNotNone(VaultGrant.objects.get(contact=self.ana).notified_at)
+
+    def test_legacy_entry_upgrade_by_patch(self):
+        import base64
+        from .models import VaultEntry
+        e = lambda b: base64.b64encode(b).decode()
+        old = VaultEntry.objects.create(owner=self.u, title_ct=b"t", body_ct=b"b", nonce=b"n" * 24)   # no owner_key_ct
+        self.assertIsNone(self.client.get("/api/vault/", **self.h).json()[0]["owner_key_ct"])
+        r = self.client.patch(f"/api/vault/{old.id}/", {"title_ct": e(b"t2"), "body_ct": e(b"b2"), "nonce": e(b"m" * 24),
+                              "owner_key_ct": e(b"k" * 72), "everyone": True, "release": "death",
+                              "grants": [{"contact": self.ana.id, "key_ct": e(b"g" * 72)}]}, content_type="application/json", **self.h)
+        self.assertEqual((r.status_code, r.json()["contacts"]), (200, [self.ana.id]))

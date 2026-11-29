@@ -12,7 +12,11 @@
     request_body {
         max_size 8MB
     }
-    reverse_proxy backend:8000
+    # gunicorn's sync workers are held for as long as a request takes to arrive. Caddy reads bodies up to
+    # 1 MB (every request today) before passing them on, so a slow phone connection doesn't tie up a worker.
+    reverse_proxy backend:8000 {
+        request_buffers 1MB
+    }
 }
 
 # Landing page: static files only. No third-party requests (fonts are self-hosted), no inline code.

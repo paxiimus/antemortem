@@ -1,16 +1,23 @@
 import base64
 
 from django.conf import settings
+from django.utils import timezone
 from rest_framework import serializers
 
-from .models import Contact, PublicNote, User, VaultEntry
+from .models import Contact, PublicNote, User, VaultEntry, VaultGrant
 
 
 class B64(serializers.Field):
+    def __init__(self, max_bytes=None, **kw):
+        self.max_bytes = max_bytes
+        super().__init__(**kw)
+
     def to_representation(self, v):
         return base64.b64encode(bytes(v)).decode()
 
     def to_internal_value(self, s):
+        if not isinstance(s, str) or (self.max_bytes and len(s) > self.max_bytes * 4 // 3 + 4):
+            raise serializers.ValidationError("Too large." if isinstance(s, str) else "bad base64")
         try:
             return base64.b64decode(s, validate=True)
         except Exception:
@@ -63,28 +70,86 @@ class RegisterSerializer(serializers.Serializer):
         return v
 
 
+class GrantSerializer(serializers.Serializer):
+    contact = serializers.IntegerField(required=False)
+    entry = serializers.IntegerField(required=False)
+    key_ct = B64(max_bytes=128)
+
+
 class VaultEntrySerializer(serializers.ModelSerializer):
-    title_ct = B64()
-    body_ct = B64()
+    title_ct = B64(max_bytes=settings.MAX_VAULT_FIELD_BYTES)
+    body_ct = B64(max_bytes=settings.MAX_VAULT_FIELD_BYTES)
     blob_ct = B64(required=False, allow_null=True)
-    nonce = B64()
+    nonce = B64(max_bytes=64)
+    owner_key_ct = B64(max_bytes=128, required=False, allow_null=True)
+    grants = GrantSerializer(many=True, write_only=True, required=False)   # replaces all grants when sent
+    contacts = serializers.SerializerMethodField()                         # who holds a grant
 
     class Meta:
         model = VaultEntry
-        fields = ["id", "title_ct", "body_ct", "blob_ct", "blob_mime", "nonce", "updated_at"]
+        fields = ["id", "title_ct", "body_ct", "blob_ct", "blob_mime", "nonce", "owner_key_ct", "everyone",
+                  "release", "release_on", "release_delay_days", "grants", "contacts", "updated_at"]
+
+    def get_contacts(self, e):
+        return [g.contact_id for g in e.grants.all()]   # prefetched by the viewset
 
     def validate_blob_ct(self, v):
         if v and len(v) > settings.MAX_VAULT_BLOB_BYTES:
-            raise serializers.ValidationError("blob too large")
+            raise serializers.ValidationError("Attachment too large." if settings.MAX_VAULT_BLOB_BYTES else "Attachments aren't supported yet.")
         return v
+
+    def validate(self, d):
+        u = self.context["request"].user
+        if not self.instance and VaultEntry.objects.filter(owner=u).count() >= settings.MAX_VAULT_ENTRIES:
+            raise serializers.ValidationError(f"A vault holds at most {settings.MAX_VAULT_ENTRIES} entries.")
+        cur = lambda k, default=None: d.get(k, getattr(self.instance, k, default))
+        release = cur("release", "death")
+        if release == "date":
+            if not cur("release_on"):
+                raise serializers.ValidationError({"release_on": "Pick the date it opens."})
+            if "release_on" in d and d["release_on"] < timezone.localdate():
+                raise serializers.ValidationError({"release_on": "That date has passed."})
+        if release == "after_death" and not (1 <= (cur("release_delay_days") or 0) <= 36500):
+            raise serializers.ValidationError({"release_delay_days": "Between 1 day and 100 years."})
+        if "grants" in d:
+            ids = [g.get("contact") for g in d["grants"]]
+            if None in ids or len(set(ids)) != len(ids):
+                raise serializers.ValidationError({"grants": "One grant per contact."})
+            if Contact.objects.filter(owner=u, id__in=ids).count() != len(ids):
+                raise serializers.ValidationError({"grants": "Unknown contact."})
+        return d
+
+    def create(self, d):
+        grants = d.pop("grants", [])
+        e = super().create(d)
+        self._grant(e, grants)
+        return e
+
+    def update(self, e, d):
+        grants = d.pop("grants", None)
+        e = super().update(e, d)
+        if grants is not None:
+            # Keep when each contact was told, so changing access on an opened entry doesn't email them again.
+            told = dict(e.grants.values_list("contact_id", "notified_at"))
+            e.grants.all().delete()
+            self._grant(e, grants, told)
+        return e
+
+    @staticmethod
+    def _grant(e, grants, told=None):
+        told = told or {}
+        VaultGrant.objects.bulk_create([VaultGrant(entry=e, contact_id=g["contact"], key_ct=g["key_ct"],
+                                                   notified_at=told.get(g["contact"])) for g in grants])
+        if hasattr(e, "_prefetched_objects_cache"):
+            e._prefetched_objects_cache.pop("grants", None)
 
 
 class PublicNoteSerializer(serializers.ModelSerializer):
-    owner_copy_ct = B64()
-    owner_nonce = B64()
-    body_ct = B64()
-    nonce = B64()
-    tlock_wrapped_key = B64()
+    owner_copy_ct = B64(max_bytes=settings.MAX_NOTE_BYTES)
+    owner_nonce = B64(max_bytes=64)
+    body_ct = B64(max_bytes=settings.MAX_NOTE_BYTES)
+    nonce = B64(max_bytes=64)
+    tlock_wrapped_key = B64(max_bytes=4096)
 
     class Meta:
         model = PublicNote
@@ -93,8 +158,8 @@ class PublicNoteSerializer(serializers.ModelSerializer):
 
 
 class ContactSerializer(serializers.ModelSerializer):
-    share_ct = B64()
-    share_nonce = B64()
+    share_ct = B64(max_bytes=512)
+    share_nonce = B64(max_bytes=64)
 
     class Meta:
         model = Contact
@@ -109,6 +174,12 @@ class ContactSerializer(serializers.ModelSerializer):
         if others.exists():
             raise serializers.ValidationError("You've already added this contact.")
         return v
+
+    def validate(self, d):
+        u = self.context["request"].user
+        if not self.instance and Contact.objects.filter(owner=u).count() >= settings.MAX_CONTACTS:
+            raise serializers.ValidationError(f"You can have at most {settings.MAX_CONTACTS} contacts.")
+        return d
 
     def update(self, c, d):
         # A new share belongs to a new note key. A share submitted for the old key is useless, and

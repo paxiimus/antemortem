@@ -9,4 +9,6 @@ app.autodiscover_tasks()
 
 app.conf.beat_schedule = {
     "daily-sweep": {"task": "core.tasks.sweep", "schedule": crontab(hour=6, minute=0)},
+    "daily-letters": {"task": "core.tasks.deliver_letters", "schedule": crontab(hour=6, minute=15)},
+    "daily-disk-check": {"task": "core.tasks.disk_check", "schedule": crontab(hour=6, minute=30)},
 }

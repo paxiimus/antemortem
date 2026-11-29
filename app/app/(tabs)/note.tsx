@@ -35,7 +35,7 @@ export default function Note() {
       <View style={{ backgroundColor: C.raised, borderRadius: R.lg, borderWidth: 1, borderColor: C.line, borderLeftWidth: 2, borderLeftColor: C.ember, padding: 20, gap: 14 }}>
         <TextInput
           value={text} onChangeText={setText} multiline placeholder="Have the final word." placeholderTextColor={C.faint}
-          selectionColor={C.ember} cursorColor={C.ember} autoCapitalize="sentences"
+          selectionColor={C.ember} cursorColor={C.ember} autoCapitalize="sentences" maxLength={20000}
           style={{ fontFamily: F.display, fontSize: 23, lineHeight: 32, color: C.fg, minHeight: 300, textAlignVertical: "top", padding: 0 }}
         />
         <Row between>

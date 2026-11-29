@@ -7,6 +7,7 @@ are added and works the same under any filter."""
 from datetime import datetime
 
 from django.db.models import Q
+from django.db.models.functions import Substr
 
 from django.conf import settings
 from django.shortcuts import get_object_or_404
@@ -35,9 +36,9 @@ def _how(note):
     return "timelock" if ev and ev.trigger == "tlock" else "contacts"
 
 
-def _item(n):
+def _item(n, text=None):
     return {"handle": n.owner.handle, "name": n.owner.display_name or n.owner.handle,
-            "released_at": n.released_at, "excerpt": Truncator(n.body_plain).chars(280)}
+            "released_at": n.released_at, "excerpt": Truncator(text if text is not None else n.body_plain).chars(280)}
 
 
 def _cached(r: Response, seconds=60):
@@ -59,10 +60,12 @@ def index(req):
             qs = qs.filter(Q(released_at__lt=ts) | Q(released_at=ts, pk__lt=int(pk))) if pk else qs.filter(released_at__lt=ts)
         except ValueError:
             return Response({"before": "use the 'next' value from the previous page"}, 400)
-    page = list(qs.only("pk", "released_at", "body_plain", "owner__handle", "owner__display_name")[:PAGE + 1])
+    # The list only needs an excerpt: read 300 characters of each note from the database, not the whole text.
+    page = list(qs.only("pk", "released_at", "owner__handle", "owner__display_name")
+                .annotate(head=Substr("body_plain", 1, 300))[:PAGE + 1])
     more = len(page) > PAGE
     page = page[:PAGE]
-    return _cached(Response({"results": [_item(n) for n in page],
+    return _cached(Response({"results": [_item(n, n.head) for n in page],
                              "next": f"{page[-1].released_at.isoformat()}|{page[-1].pk}" if more else None}))
 
 

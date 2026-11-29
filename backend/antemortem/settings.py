@@ -77,10 +77,20 @@ POSTMARK_TOKEN = env("POSTMARK_TOKEN", default="")
 POSTMARK_STREAM = env("POSTMARK_STREAM", default="antemortem")
 DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", default="noreply@localhost")
 REPORTS_EMAIL = env("REPORTS_EMAIL", default="contact@paxiimus.com")   # where Necropolis reports go
+OPS_EMAIL = env("OPS_EMAIL", default=REPORTS_EMAIL)                    # disk-space warnings
+
+# Storage caps, in ciphertext bytes. Worst case per user is about 33 MB, all of it in the vault.
+MAX_VAULT_ENTRIES = env.int("MAX_VAULT_ENTRIES", default=500)
+MAX_VAULT_FIELD_BYTES = 64 * 1024        # an entry's title or body
+MAX_VAULT_BLOB_BYTES = env.int("MAX_VAULT_BLOB_BYTES", default=0)   # attachments: off until the app makes them
+MAX_NOTE_BYTES = 128 * 1024              # the sealed Final Word, and the owner's copy (about 20,000 characters of text)
+MAX_CONTACTS = 10                        # every contact must confirm a death; more than this is impractical
+DISK_CHECK_PATH = env("DISK_CHECK_PATH", default="/")              # the container's root is on the server's disk
+DISK_MIN_FREE_BYTES = env.int("DISK_MIN_FREE_BYTES", default=3 * 1024**3)
+# JSON request bodies: 1 MiB covers a note and both its copies; more only when attachments are on (base64 is 4/3 the size).
+DATA_UPLOAD_MAX_MEMORY_SIZE = max(1024**2, MAX_VAULT_BLOB_BYTES * 4 // 3 + 512 * 1024)
 
 # Release policy
-MAX_VAULT_BLOB_BYTES = 5 * 1024 * 1024
-DATA_UPLOAD_MAX_MEMORY_SIZE = 8 * 1024 * 1024   # a 5 MiB blob is ~6.7 MiB as base64
 ATTESTATION_COOLING_OFF_DAYS = 14
 MIN_TLOCK_MULTIPLIER = 2  # tlock horizon >= this x check-in interval
 IOS_URL = env("IOS_URL", default="https://apps.apple.com/")

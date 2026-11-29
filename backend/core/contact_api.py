@@ -28,15 +28,22 @@ def contact_view(req, token):
     c = get_object_or_404(Contact.objects.select_related("owner"), access_token=token)
     o = c.owner
     out = {
-        "owner": {"handle": o.handle, "display_name": o.display_name, "status": o.status,
-                  "kdf_salt": b64(o.kdf_salt)},
+        "owner": {"handle": o.handle, "display_name": o.display_name, "status": o.status},
         "contact": {"name": c.name, "attested_at": c.attested_at,
                     "share_ct": b64(c.share_ct), "share_nonce": b64(c.share_nonce)},
     }
-    if o.status == "released":
-        out["vault"] = [{"title_ct": b64(e.title_ct), "body_ct": b64(e.body_ct), "nonce": b64(e.nonce),
-                         "blob_ct": b64(e.blob_ct) if e.blob_ct else None, "blob_mime": e.blob_mime}
-                        for e in o.vault.all()]
+    # Only entries addressed to this contact, and only once they open. Dated entries can open while the
+    # owner is alive; everything else waits for the release. Upcoming ones are listed (dates only) after death.
+    now, vault, later = timezone.now(), [], []
+    for g in c.grants.select_related("entry").order_by("entry_id"):
+        e, at = g.entry, g.entry.opens_at(o)
+        if at and at <= now:
+            vault.append({"title_ct": b64(e.title_ct), "body_ct": b64(e.body_ct), "nonce": b64(e.nonce),
+                          "key_ct": b64(g.key_ct)})
+        elif o.status == "released":
+            later.append({"opens_on": (at or now).date().isoformat()})
+    if vault or o.status == "released":
+        out["vault"], out["later"] = vault, sorted(later, key=lambda x: x["opens_on"])
     return Response(out)
 
 

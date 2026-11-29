@@ -4,25 +4,31 @@ from django.db import IntegrityError, transaction
 
 from django.shortcuts import get_object_or_404
 from rest_framework import status, viewsets
+from rest_framework.decorators import action
 from rest_framework.authtoken.models import Token
 from rest_framework.decorators import api_view, permission_classes, throttle_classes
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.throttling import AnonRateThrottle
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import CheckIn, Contact, PublicNote, User, VaultEntry
-from .serializers import (ContactSerializer, PublicNoteSerializer, RegisterSerializer, UserSerializer,
-                          VaultEntrySerializer)
+from .limits import HasDiskSpace
+from .models import CheckIn, Contact, PublicNote, User, VaultEntry, VaultGrant
+from .serializers import (ContactSerializer, GrantSerializer, PublicNoteSerializer, RegisterSerializer,
+                          UserSerializer, VaultEntrySerializer)
 
 
 class AuthThrottle(AnonRateThrottle):
     scope, rate = "auth", "10/min"   # password guessing
 
 
+class RegisterThrottle(AnonRateThrottle):
+    scope, rate = "register", "5/hour"   # each account can store up to ~33 MB
+
+
 @api_view(["POST"])
-@permission_classes([AllowAny])
-@throttle_classes([AuthThrottle])
+@permission_classes([AllowAny, HasDiskSpace])
+@throttle_classes([RegisterThrottle])
 def register(req):
     s = RegisterSerializer(data=req.data)
     s.is_valid(raise_exception=True)
@@ -82,6 +88,8 @@ def checkin(req):
 
 
 class OwnedViewSet(viewsets.ModelViewSet):
+    permission_classes = [IsAuthenticated, HasDiskSpace]
+
     def get_queryset(self):
         return self.serializer_class.Meta.model.objects.filter(owner=self.request.user).order_by("id")
 
@@ -94,7 +102,7 @@ class VaultViewSet(OwnedViewSet):
     serializer_class = VaultEntrySerializer
 
     def get_queryset(self):
-        qs = super().get_queryset()
+        qs = super().get_queryset().prefetch_related("grants")
         return qs.defer("blob_ct") if self.action == "list" else qs
 
     def get_serializer(self, *a, **kw):
@@ -107,10 +115,26 @@ class VaultViewSet(OwnedViewSet):
 class ContactViewSet(OwnedViewSet):
     serializer_class = ContactSerializer
 
+    @action(detail=True, methods=["post"])
+    def grants(self, req, pk=None):
+        """Add or replace this contact's copies of entry keys: [{entry, key_ct}]. Used when a contact is
+        added and every entry addressed to everyone has to be wrapped for them."""
+        c = self.get_object()
+        s = GrantSerializer(data=req.data.get("grants") if isinstance(req.data, dict) else None, many=True)
+        s.is_valid(raise_exception=True)
+        ids = [g.get("entry") for g in s.validated_data]
+        if None in ids or VaultEntry.objects.filter(owner=req.user, id__in=ids).count() != len(set(ids)):
+            return Response({"grants": "Unknown entry."}, 400)
+        for g in s.validated_data:
+            VaultGrant.objects.update_or_create(entry_id=g["entry"], contact=c, defaults={"key_ct": g["key_ct"]})
+        return Response(status=204)
+
 
 class PublicNoteView(APIView):
     """PUT replaces the note wholesale: client re-encrypts, re-wraps to a new drand round,
     and re-splits the key whenever contacts change or the user logs in."""
+    permission_classes = [IsAuthenticated, HasDiskSpace]
+
     def get(self, req):
         n = get_object_or_404(PublicNote, owner=req.user)
         return Response(PublicNoteSerializer(n).data)

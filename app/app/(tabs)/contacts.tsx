@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Alert, Text, View } from "react-native";
 import { useAtom, useAtomValue } from "jotai";
 import * as Clipboard from "expo-clipboard";
-import { api, ApiError, contactPassphrase, contactsAtom, decryptOwnerCopy, publishNote, userAtom, vaultKeyAtom, type Contact } from "@antemortem/core";
+import { api, ApiError, contactPassphrase, contactsAtom, decryptOwnerCopy, grantEveryoneEntries, publishNote, userAtom, vaultKeyAtom, type Contact } from "@antemortem/core";
 import { Button, C, Card, Chip, Em, Err, Eyebrow, F, Field, haptic, Mono, P, R, Row, Screen, Title } from "@/ui";
 
 const orNull = <T,>(p: Promise<T>) => p.catch(e => { if (e instanceof ApiError && e.status === 404) return null; throw e; });
@@ -32,6 +32,8 @@ export default function Contacts() {
     if (!c) return;
     const next = [...contacts, c]; setContacts(next); setName(""); setEmail(""); setReveal(c.id);
     await resealOrWarn(next, "Contact added");
+    // Entries addressed to everyone include this contact from now on.
+    await grantEveryoneEntries(key, c).catch((e: any) => setErr(`Contact added, but they can't open your vault entries yet. Remove and add them again. ${e.message ?? ""}`));
     haptic.ok();
   };
   const remove = async (id: number) => {
@@ -46,7 +48,7 @@ export default function Contacts() {
     setContacts(next);
     await resealOrWarn(next, "Contact removed");
   };
-  const confirmRemove = (c: Contact) => Alert.alert(`Remove ${c.name}?`, "Your note is re-sealed for the contacts who remain.", [
+  const confirmRemove = (c: Contact) => Alert.alert(`Remove ${c.name}?`, "Your note is re-sealed for the contacts who remain. Vault entries addressed only to them won't go to anyone.", [
     { text: "Cancel", style: "cancel" }, { text: "Remove", style: "destructive", onPress: () => remove(c.id) },
   ]);
   const copy = async (c: Contact) => { await Clipboard.setStringAsync(contactPassphrase(key, c.id)); haptic.ok(); setCopied(c.id); };
@@ -55,7 +57,7 @@ export default function Contacts() {
     <Screen tabs>
       <Eyebrow>Every one of them must confirm</Eyebrow>
       <Title>Trusted <Em>contacts</Em></Title>
-      <P dim>Each contact gets a share passphrase from you, in person or over a channel you trust. If you stop checking in, they're asked whether anyone has heard from you. All of them must confirm before your note is released.</P>
+      <P dim>Each contact gets a share passphrase from you, in person or over a channel you trust. It's all they need: to confirm your death if you stop checking in, and to open what you leave them. All of them must confirm before your Final Word is released.</P>
 
       <Card label="Add someone">
         <Field label="Name" value={name} onChangeText={setName} autoCapitalize="words" />
@@ -83,7 +85,7 @@ export default function Contacts() {
               <View style={{ backgroundColor: C.sunken, borderRadius: R.md, borderWidth: 1, borderColor: C.line, padding: 14 }}>
                 <Mono size={16}>{group(contactPassphrase(key, c.id))}</Mono>
               </View>
-              <P small dim>Give this to them yourself. Spaces don't matter when they type it. It stays the same if you re-seal.</P>
+              <P small dim>Give this to them yourself, and tell them to keep it. Without it they can't open anything you leave them. Spaces don't matter. It never changes.</P>
               <Row>
                 <Button small kind="ghost" title={copied === c.id ? "Copied" : "Copy"} onPress={() => copy(c)} />
                 <Button small kind="quiet" title="Hide" onPress={() => { setReveal(null); setCopied(null); }} />

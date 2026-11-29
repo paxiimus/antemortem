@@ -19,7 +19,11 @@ BACKUP_REMOTE="$(read_env BACKUP_RCLONE_REMOTE)"   # e.g. r2:antemortem-backups
 G='\033[0;32m'; Y='\033[1;33m'; R='\033[0;31m'; N='\033[0m'
 info() { echo -e "${G}[+]${N} $1"; }; warn() { echo -e "${Y}[!]${N} $1"; }; err() { echo -e "${R}[✗]${N} $1"; }
 health() { $COMPOSE exec -T backend curl -sf -o /dev/null -w "%{http_code}" http://localhost:8000/api/health/ready/ 2>/dev/null || echo 000; }
-dump() { mkdir -p backups; $COMPOSE exec -T db pg_dump -U "$DB_USER" "$DB_NAME" | gzip > "backups/$1_$(date +%Y%m%d_%H%M%S).sql.gz"; ls -t backups/$1_*.sql.gz | head -1; }
+# Keeps the newest 10 local dumps: one per deploy would otherwise fill the disk over time.
+dump() {
+  mkdir -p backups; $COMPOSE exec -T db pg_dump -U "$DB_USER" "$DB_NAME" | gzip > "backups/$1_$(date +%Y%m%d_%H%M%S).sql.gz"
+  ls -t backups/*.sql.gz | tail -n +11 | xargs -r rm -f; ls -t backups/$1_*.sql.gz | head -1
+}
 app_up() { $COMPOSE up -d --no-deps "$@"; }
 deployed_tag() { cat .current-deploy 2>/dev/null || echo main; }
 APP_SVCS="backend celery celery-beat"

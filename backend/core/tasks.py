@@ -6,8 +6,8 @@ from django.db.models import Q
 from django.conf import settings
 from django.utils import timezone
 
-from . import mail, release
-from .models import User
+from . import limits, mail, release
+from .models import User, VaultGrant
 
 log = logging.getLogger(__name__)
 
@@ -32,6 +32,11 @@ def _notify(u, overdue, now):
                       f"{settings.APP_URL}/c/{c.access_token}")
         u.contacts_alerted_at = now
         u.save(update_fields=["contacts_alerted_at"])
+
+
+@shared_task
+def disk_check():
+    limits.warn_if_low()
 
 
 @shared_task
@@ -72,3 +77,26 @@ def _sweep_user(u, now):
     note = getattr(u, "public_note", None)
     if note and release.current_round() >= note.tlock_round:
         release.open_release(u, "tlock")
+
+
+@shared_task
+def deliver_letters():
+    """Email contacts when an entry addressed to them opens on a date, or a set time after release.
+    Entries that open at release are announced by the release email itself."""
+    now = timezone.now()
+    due = (VaultGrant.objects.filter(notified_at=None)
+           .filter(Q(entry__release="date", entry__release_on__lte=now.date())
+                   | Q(entry__release="after_death", entry__owner__status="released"))
+           .select_related("entry__owner", "contact__owner"))
+    by_contact: dict = {}
+    for g in due:
+        at = g.entry.opens_at()
+        if at and at <= now:
+            by_contact.setdefault(g.contact, []).append(g)
+    for c, grants in by_contact.items():
+        o = c.owner
+        name = o.display_name or o.handle
+        if mail.try_send(c.email, f"{name} left you something",
+                         f"{name} asked Ante Mortem to give you this today. Open it with the share passphrase they "
+                         f"gave you.\nOpen in Ante Mortem: {settings.APP_URL}/c/{c.access_token}"):
+            VaultGrant.objects.filter(pk__in=[g.pk for g in grants]).update(notified_at=now)

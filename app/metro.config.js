@@ -4,7 +4,7 @@ const { getDefaultConfig } = require("expo/metro-config");
 const path = require("path");
 const root = path.resolve(__dirname, "..");
 const config = getDefaultConfig(__dirname);
-config.watchFolders = [path.join(root, "packages")];   // not the repo root: backend/.venv, web/, android/ build output
+config.watchFolders = [path.join(root, "packages")];   // not the repo root: backend/.venv and android/ build output
 config.resolver.nodeModulesPaths = [path.join(__dirname, "node_modules"), path.join(root, "node_modules")];
 const orig = config.resolver.resolveRequest;
 // The shared packages are bundled straight from their TS source. Never from app/node_modules: npm may

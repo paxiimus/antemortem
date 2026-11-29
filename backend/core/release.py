@@ -60,13 +60,14 @@ def try_release(user: User) -> bool:
         note.save()
     elif not user.release_events.filter(outcome="", trigger="attest").exists():
         return False
-    user.status = "released"
-    user.save(update_fields=["status"])
+    user.status, user.released_at = "released", timezone.now()
+    user.save(update_fields=["status", "released_at"])
     user.release_events.filter(outcome="").update(outcome="released", resolved_at=timezone.now())
     for c in user.contacts.all():
         memorial = f"\nTheir Final Word: {settings.APP_URL}/necropolis/{user.handle}" if note else ""
-        mail.try_send(c.email, f"{user.display_name or user.handle}'s vault is now available",
-                      f"Open in Ante Mortem: {settings.APP_URL}/c/{c.access_token}{memorial}")
+        mail.try_send(c.email, f"{user.display_name or user.handle} has died",
+                      f"Anything they left for you opens with the share passphrase they gave you, now or on the "
+                      f"date they chose.\nOpen in Ante Mortem: {settings.APP_URL}/c/{c.access_token}{memorial}")
     return True
 
 
