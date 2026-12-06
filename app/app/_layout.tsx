@@ -34,6 +34,7 @@ function RootNavigator() {
     return () => sub.remove();
   }, []);
   const [booted, setBooted] = useState(false); const [bootErr, setBootErr] = useState<string | null>(null);
+  const [blocked, setBlocked] = useState(false);   // 451: the server refuses this country
   const [fontsLoaded, fontErr] = useFonts({
     [F.display]: InstrumentSerif_400Regular, [F.displayItalic]: InstrumentSerif_400Regular_Italic,
     [F.mono]: IBMPlexMono_400Regular, [F.monoMed]: IBMPlexMono_500Medium,
@@ -54,12 +55,19 @@ function RootNavigator() {
         }
       }
       setBooted(true);
-    } catch (e: any) { setBootErr(e?.message ?? String(e)); }
+    } catch (e: any) { setBlocked(e instanceof ApiError && e.status === 451); setBootErr(e?.message ?? String(e)); }
   };
   useEffect(() => { boot(); }, []);
   useEffect(() => { if ((booted || bootErr) && fontsDone) SplashScreen.hideAsync().catch(() => {}); }, [booted, bootErr, fontsDone]);
 
   if (!fontsDone) return null;   // the splash screen is still showing
+  if (bootErr && blocked) return (
+    <Screen>
+      <Title>Not available here.</Title>
+      <P dim>{bootErr} Your vault is safe on this phone. It opens again when you're somewhere it's available.</P>
+      <Button title="Retry" onPress={boot} />
+    </Screen>
+  );
   if (bootErr) return (
     <Screen>
       <Title>Can't reach the server.</Title>

@@ -23,6 +23,12 @@
 {$SITE_DOMAIN} {
     encode zstd gzip
     root * /srv/site
+    # Country block: pages ask the backend first (core/geo.py). Assets aren't checked; they're useless alone.
+    @page path / /*.html
+    forward_auth @page backend:8000 {
+        uri /geo/check
+        header_up Host {$DOMAIN}
+    }
     file_server
     header {
         Strict-Transport-Security "max-age=31536000; includeSubDomains"

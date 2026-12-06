@@ -1,3 +1,4 @@
+import os
 import secrets
 from datetime import timedelta
 from unittest import mock
@@ -563,3 +564,53 @@ class VaultGrantEdgeTest(GrantSetup, TestCase):
                               "owner_key_ct": e(b"k" * 72), "everyone": True, "release": "death",
                               "grants": [{"contact": self.ana.id, "key_ct": e(b"g" * 72)}]}, content_type="application/json", **self.h)
         self.assertEqual((r.status_code, r.json()["contacts"]), (200, [self.ana.id]))
+
+
+class GeoBlockTest(TestCase):
+    def setUp(self):
+        import tempfile
+        from . import geo
+        f = tempfile.NamedTemporaryFile("w", suffix=".csv", delete=False)
+        f.write("2.24.0.0,2.31.255.255\n81.2.69.0,81.2.69.255\n2a00:23c0::,2a00:23c7:ffff:ffff:ffff:ffff:ffff:ffff\n")
+        f.close()
+        self.addCleanup(os.unlink, f.name)
+        geo._cache.clear()
+        o = self.settings(GEO_BLOCK=["GB"], GEO_RANGES_FILE=f.name, GEO_ALLOW_IPS={"81.2.69.10"}, NUM_PROXIES=1)
+        o.enable(); self.addCleanup(o.disable)
+
+    def get(self, path, ip):
+        return self.client.get(path, HTTP_X_FORWARDED_FOR=f"1.1.1.1, {ip}")   # spoofed first hop; Caddy adds the last
+
+    def test_blocked_country_gets_451(self):
+        r = self.get("/api/necropolis/", "2.25.1.1")
+        self.assertEqual(r.status_code, 451)
+        self.assertIn("United Kingdom", r.json()["detail"])
+        self.assertEqual(self.get("/necropolis/", "2a00:23c1::5").status_code, 451)
+
+    def test_others_pass(self):
+        self.assertEqual(self.get("/api/necropolis/", "8.8.8.8").status_code, 200)
+        self.assertEqual(self.get("/api/necropolis/", "81.2.69.10").status_code, 200)   # operator allowlist
+
+    def test_spoofed_first_hop_doesnt_help(self):
+        r = self.client.get("/api/necropolis/", HTTP_X_FORWARDED_FOR="8.8.8.8, 2.25.1.1")
+        self.assertEqual(r.status_code, 451)
+
+    def test_exempt_paths(self):
+        self.assertEqual(self.get("/api/health/live/", "2.25.1.1").status_code, 200)
+        u = make_user(status="lapsed")
+        self.assertEqual(self.get(f"/checkin/{u.checkin_token}", "2.25.1.1").status_code, 200)
+
+    def test_landing_check(self):
+        self.assertEqual(self.get("/geo/check", "2.25.1.1").status_code, 451)
+        self.assertEqual(self.get("/geo/check", "8.8.8.8").status_code, 204)
+
+    def test_fetch_command_filters_the_csv(self):
+        import gzip, tempfile
+        from django.core.management import call_command
+        src = tempfile.NamedTemporaryFile(suffix=".csv.gz", delete=False)
+        src.write(gzip.compress(b"1.0.0.0,1.0.0.255,AU\n2.24.0.0,2.31.255.255,GB\n2a00:23c0::,2a00:23c7:ffff:ffff:ffff:ffff:ffff:ffff,GB\n"))
+        src.close(); self.addCleanup(os.unlink, src.name)
+        out = tempfile.NamedTemporaryFile(suffix=".csv", delete=False).name; self.addCleanup(os.unlink, out)
+        with self.settings(GEO_RANGES_FILE=out):
+            call_command("fetch_geo_ranges", from_file=src.name, stdout=open(os.devnull, "w"))
+        self.assertEqual(open(out).read().splitlines(), ["2.24.0.0,2.31.255.255", "2a00:23c0::,2a00:23c7:ffff:ffff:ffff:ffff:ffff:ffff"])

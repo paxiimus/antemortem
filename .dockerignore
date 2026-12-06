@@ -10,3 +10,4 @@
 **/staticfiles
 **/dist
 **/.env*
+**/geo-ranges.csv

@@ -10,6 +10,13 @@ ALLOWED_HOSTS = env.list("ALLOWED_HOSTS", default=["*"])
 APP_URL = env("APP_URL", default="http://localhost:8000")   # the web Necropolis and links in emails
 APP_VERSION = env("APP_VERSION", default="dev")
 CSRF_TRUSTED_ORIGINS = env.list("CSRF_TRUSTED_ORIGINS", default=[])
+NUM_PROXIES = env.int("NUM_PROXIES", default=1)   # Caddy
+
+# Country block (core/geo.py). Comma-separated ISO codes; empty turns it off. Allow your own IP to run the service.
+_PROD = env("ANTEMORTEM_ENV", default="") == "production"
+GEO_BLOCK = [c.strip().upper() for c in env.list("GEO_BLOCK", default=["GB"] if _PROD else []) if c.strip()]
+GEO_ALLOW_IPS = set(env.list("GEO_ALLOW_IPS", default=[]))
+GEO_RANGES_FILE = env("GEO_RANGES_FILE", default=str(BASE_DIR / "geo-ranges.csv"))
 CORS_ALLOWED_ORIGINS = env.list("CORS_ALLOWED_ORIGINS", default=[])
 if env("ANTEMORTEM_ENV", default="") == "production":
     if not CORS_ALLOWED_ORIGINS:
@@ -25,6 +32,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "core.geo.GeoBlockMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "corsheaders.middleware.CorsMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -65,7 +73,7 @@ REST_FRAMEWORK = {
     "DEFAULT_THROTTLE_RATES": {"anon": "60/min"},
     # Caddy sits in front and overwrites X-Forwarded-For, so the last hop is the client. Without this every
     # request looks like it comes from Caddy and all visitors share one rate-limit bucket.
-    "NUM_PROXIES": env.int("NUM_PROXIES", default=1),
+    "NUM_PROXIES": NUM_PROXIES,
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"]
                                 + (["rest_framework.renderers.BrowsableAPIRenderer"] if DEBUG else []),
 }

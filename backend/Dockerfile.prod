@@ -10,6 +10,7 @@ RUN npx tsc && npm prune --omit=dev
 
 FROM python:3.12-slim
 ARG GIT_SHA=dev
+ARG GEO_BLOCK=GB
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 APP_VERSION=${GIT_SHA}
 RUN apt-get update && apt-get install -y --no-install-recommends curl nodejs age \
  && rm -rf /var/lib/apt/lists/* && useradd -r -u 1001 app
@@ -21,6 +22,8 @@ COPY --from=crypto /crypto/node_modules /app/crypto/node_modules
 COPY --from=crypto /crypto/package.json /app/crypto/
 COPY backend/ .
 RUN chmod +x entrypoint.sh && DJANGO_SECRET_KEY=build DEBUG=1 python manage.py collectstatic --noinput
+# Country block data (core/geo.py), refreshed on every build. The build fails if it can't be downloaded.
+RUN DJANGO_SECRET_KEY=build DEBUG=1 GEO_BLOCK=$GEO_BLOCK python manage.py fetch_geo_ranges
 USER app
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s \

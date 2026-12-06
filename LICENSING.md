@@ -9,3 +9,7 @@
 Why the split: the crypto and client logic are MIT so anyone can audit, reuse and port them. The server is AGPL so a modified hosted copy must publish its changes. The app is MIT because the App Store's terms don't sit well with copyleft.
 
 The name "Ante Mortem" and any logo are not covered by any of these licenses. See `TRADEMARK.md`.
+
+## Third-party data
+
+The production image downloads [IP Geolocation by DB-IP](https://db-ip.com) (the free country database, CC BY 4.0) at build time to enforce the country block in `backend/core/geo.py`. It isn't stored in this repository. Pages that refuse a visitor credit DB-IP.
