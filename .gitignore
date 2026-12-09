@@ -21,3 +21,7 @@ app/expo-env.d.ts
 # Launch and deploy notes: private, not in the public repo
 deploy/
 backend/geo-ranges.csv
+# Android builds
+builds/
+*.apk
+*.aab

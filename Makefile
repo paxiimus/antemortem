@@ -52,8 +52,21 @@ store-android:  ## Play Store bundle on EAS, then submit to the closed-testing t
 	cd app && eas build --platform android --profile production --auto-submit
 store-ios:  ## App Store build on EAS (no Mac needed), then submit to App Store Connect
 	cd app && eas build --platform ios --profile production --auto-submit
-apk: check-jdk  ## Installable preview APK built locally (prod API, no EAS minutes)
-	cd app && eas build --platform android --profile preview --local
+APK := builds/antemortem-$(shell git rev-parse --short HEAD 2>/dev/null || echo dev).apk
+apk: check-jdk  ## Installable preview APK built locally (prod API, no EAS minutes) → builds/
+	mkdir -p builds && cd app && eas build --platform android --profile preview --local --output ../$(APK)
+	@echo "→ $(APK)"
+
+LOCAL_APK := builds/antemortem-local.apk
+apk-local: check-jdk  ## Release APK against the local Docker backend (`make dev`, MOBILE_API=); installs beside the real app
+	cd app && APP_VARIANT=local npx expo prebuild --clean --platform android
+	cd app/android && APP_VARIANT=local EXPO_PUBLIC_API_URL=$(MOBILE_API) ./gradlew assembleRelease
+	mkdir -p builds && cp app/android/app/build/outputs/apk/release/app-release.apk $(LOCAL_APK)
+	cd app && npx expo prebuild --clean --platform android   # put app/android back to the normal app
+	@echo "→ $(LOCAL_APK), talking to $(MOBILE_API). Install: make apk-install"
+
+apk-install:  ## Install the newest APK in builds/ on the phone plugged in over USB
+	adb install -r "$$(ls -t builds/*.apk | head -1)"
 
 # ── Deploy ───────────────────────────────────────────────────────────
 push-backend:  ## Build + push image (NO_CACHE=1 to bypass layer cache)

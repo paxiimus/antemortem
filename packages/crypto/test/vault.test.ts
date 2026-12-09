@@ -2,9 +2,12 @@
 // each other's grants. Run: npm test (node --experimental-strip-types).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ready, sodium, encryptEntry, decryptEntry, wrapKey, unwrapKey, ownerWrapKey, grantKey, newEntryKey, b64 } from "../src/index.ts";
+import "./cjs-sodium.mjs";   // must run before ../src/index.ts loads libsodium, hence the dynamic import below
+const m = await import("../src/index.ts");
+const { encryptEntry, decryptEntry, wrapKey, unwrapKey, ownerWrapKey, grantKey, newEntryKey, b64 } = m;
 
-await ready;
+await m.ready;
+const sodium = m.sodium;   // set by ready: read it after, not in the destructuring above
 const vaultKey = () => sodium.randombytes_buf(32);
 const passphrase = () => b64(sodium.randombytes_buf(32));
 
