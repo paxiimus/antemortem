@@ -65,12 +65,23 @@ cat > /etc/systemd/system/$APP-backup.service <<EOF
 [Unit]
 Description=Ante Mortem encrypted DB backup to R2
 After=docker.service
+OnFailure=$APP-backup-failed.service
 [Service]
 Type=oneshot
 User=$DEPLOY_USER
 Group=docker
 WorkingDirectory=$APP_DIR
 ExecStart=$APP_DIR/deploy.sh backup-offsite
+EOF
+cat > /etc/systemd/system/$APP-backup-failed.service <<EOF
+[Unit]
+Description=Email the operator that the nightly backup failed
+[Service]
+Type=oneshot
+User=$DEPLOY_USER
+Group=docker
+WorkingDirectory=$APP_DIR
+ExecStart=$APP_DIR/deploy.sh notify "nightly backup failed" "Check it on the box: journalctl -u $APP-backup"
 EOF
 printf '[Unit]\nDescription=Nightly Ante Mortem backup\n[Timer]\nOnCalendar=*-*-* 03:15:00\nPersistent=true\n[Install]\nWantedBy=timers.target\n' > /etc/systemd/system/$APP-backup.timer
 

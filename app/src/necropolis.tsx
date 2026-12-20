@@ -62,7 +62,7 @@ export function NecropolisList({ tabs, header }: { tabs?: boolean; header?: Reac
           <Title size={30}><Em>Nobody here yet.</Em></Title>
           <P dim center>When someone's Final Word is released, it's published here.</P>
         </View>
-      ) : null}
+      ) : undefined}
       renderItem={({ item }) => (
         <Pressable onPress={() => router.push({ pathname: "/necropolis/[handle]", params: { handle: item.handle } })}
           accessibilityRole="button" accessibilityLabel={`${item.name}'s Final Word`}>

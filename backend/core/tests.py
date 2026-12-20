@@ -13,6 +13,7 @@ from .tasks import sweep
 
 
 def make_user(**kw):
+    kw.setdefault("checkin_interval_days", 90)   # the tests' day counts are written against 90
     return User.objects.create_user(username=kw.get("handle", "ada"), email=kw.get("email", "a@x.io"),
                                     password="pw", handle=kw.get("handle", "ada"),
                                     kdf_salt=secrets.token_bytes(16), **{k: v for k, v in kw.items()
@@ -119,7 +120,7 @@ class SwitchTest(TestCase):
 class ContactApiTest(TestCase):
     def test_single_contact_attest_releases(self):
         from django.test import Client
-        u = make_user()
+        u = make_user(last_checkin=timezone.now() - timedelta(days=91))   # overdue
         note, contacts, shares = make_note(u, n_contacts=1)
         c = Client()
         r = c.get(f"/api/c/{contacts[0].access_token}")
@@ -134,6 +135,15 @@ class ContactApiTest(TestCase):
         note.refresh_from_db()
         self.assertEqual(note.body_plain, "goodbye")
         self.assertIn("vault", c.get(f"/api/c/{contacts[0].access_token}").json())
+
+    def test_no_attestation_before_a_missed_check_in(self):
+        u = make_user()
+        note, contacts, shares = make_note(u, n_contacts=1)
+        r = self.client.post(f"/api/c/{contacts[0].access_token}/attest",
+                             {"share": __import__("base64").b64encode(shares[0]).decode()}, content_type="application/json")
+        self.assertEqual(r.status_code, 409)
+        contacts[0].refresh_from_db()
+        self.assertIsNone(contacts[0].submitted_share)   # the key never reached the server
 
     def test_wrong_token_404(self):
         from django.test import Client
@@ -271,6 +281,20 @@ class AuthTest(TestCase):
                               HTTP_AUTHORIZATION=f"Token {tok}")
         self.assertEqual(r.json()["handle"], "ada")
         self.assertEqual(r.json()["email"], "ada@x.io")
+
+    def test_default_schedule_is_300_days(self):
+        tok = self.reg().json()["token"]
+        h = {"content_type": "application/json", "HTTP_AUTHORIZATION": f"Token {tok}"}
+        me = self.client.get("/api/me", HTTP_AUTHORIZATION=f"Token {tok}").json()
+        self.assertEqual((me["checkin_interval_days"], me["tlock_horizon_days"]), (300, 600))
+        self.assertEqual(self.client.patch("/api/me", {"display_name": "Ada"}, **h).status_code, 200)
+        self.assertEqual(self.client.patch("/api/me", {"checkin_interval_days": 365}, **h).status_code, 400)
+        u = User.objects.get(handle="ada")
+        u.last_checkin = timezone.now() - timedelta(days=299)
+        u.save()
+        with mock.patch("core.tasks.mail.send") as send:
+            sweep()
+        self.assertEqual(send.call_count, 0)        # not due until day 300
 
 
 class ResealAndLogoutTest(TestCase):
@@ -447,7 +471,7 @@ class GrantSetup:
     """Per-contact entries and release conditions. Ciphertext here is opaque bytes: the server never decrypts it."""
     def setUp(self):
         from rest_framework.authtoken.models import Token
-        self.u = make_user()
+        self.u = make_user(date_joined=timezone.now() - timedelta(days=60))   # past the new-account delay on dated entries
         self.ana = Contact.objects.create(owner=self.u, name="Ana", email="ana@x.io", share_ct=b"", share_nonce=b"")
         self.ben = Contact.objects.create(owner=self.u, name="Ben", email="ben@x.io", share_ct=b"", share_nonce=b"")
         self.h = {"HTTP_AUTHORIZATION": f"Token {Token.objects.create(user=self.u).key}"}
@@ -492,6 +516,12 @@ class VaultGrantTest(GrantSetup, TestCase):
         with mock.patch("django.utils.timezone.now", return_value=timezone.now() + timedelta(days=2)):
             self.assertEqual(len(self.view(self.ana)["vault"]), 1)
         self.assertEqual(self.entry([self.ana], release="date", release_on="2000-01-01").status_code, 400)
+
+    def test_new_account_cant_date_an_entry_in_its_first_month(self):
+        from datetime import date
+        self.u.date_joined = timezone.now(); self.u.save()
+        self.assertEqual(self.entry([self.ana], release="date", release_on=str(date.today() + timedelta(days=1))).status_code, 400)
+        self.assertEqual(self.entry([self.ana], release="date", release_on=str(date.today() + timedelta(days=31))).status_code, 201)
 
     def test_after_death_waits_for_the_delay(self):
         self.entry([self.ana], release="after_death", release_delay_days=30)
@@ -600,10 +630,6 @@ class GeoBlockTest(TestCase):
         u = make_user(status="lapsed")
         self.assertEqual(self.get(f"/checkin/{u.checkin_token}", "2.25.1.1").status_code, 200)
 
-    def test_landing_check(self):
-        self.assertEqual(self.get("/geo/check", "2.25.1.1").status_code, 451)
-        self.assertEqual(self.get("/geo/check", "8.8.8.8").status_code, 204)
-
     def test_fetch_command_filters_the_csv(self):
         import gzip, tempfile
         from django.core.management import call_command
@@ -614,3 +640,135 @@ class GeoBlockTest(TestCase):
         with self.settings(GEO_RANGES_FILE=out):
             call_command("fetch_geo_ranges", from_file=src.name, stdout=open(os.devnull, "w"))
         self.assertEqual(open(out).read().splitlines(), ["2.24.0.0,2.31.255.255", "2a00:23c0::,2a00:23c7:ffff:ffff:ffff:ffff:ffff:ffff"])
+
+
+class SwitchAuditTest(TestCase):
+    def test_concurrent_confirmations_open_one_release(self):
+        u = make_user()
+        with mock.patch("core.release.mail.send"):
+            a, b = release.open_release(u, "attest"), release.open_release(u, "attest")
+        self.assertEqual((a.pk, u.release_events.count()), (b.pk, 1))
+
+    def test_release_is_final(self):
+        from rest_framework.authtoken.models import Token
+        u = make_user()
+        note, _, _ = make_note(u)
+        note.body_plain, note.released_at = "x", timezone.now()
+        note.save()
+        u.status, u.released_at = "released", timezone.now()
+        u.save()
+        self.assertContains(self.client.post(f"/checkin/{u.checkin_token}"), "Already released")
+        auth = {"HTTP_AUTHORIZATION": f"Token {Token.objects.create(user=u).key}"}
+        self.assertEqual(self.client.post("/api/me/checkin", **auth).status_code, 409)
+        note.refresh_from_db(); u.refresh_from_db()
+        self.assertIsNone(note.removed_at)   # only a report takes it down
+        self.assertEqual(u.status, "released")
+
+    def test_reseal_reminder_is_weekly_and_only_near_the_round(self):
+        from .tasks import sweep, ROUNDS_PER_DAY
+        u = make_user()   # checked in just now: not overdue
+        note, _, _ = make_note(u)
+        note.tlock_round = release.current_round() + 60 * ROUNDS_PER_DAY
+        note.save()
+        with mock.patch("core.tasks.mail.send") as send:
+            sweep()
+        self.assertFalse(send.called)
+        note.tlock_round = release.current_round() + 10 * ROUNDS_PER_DAY
+        note.save()
+        with mock.patch("core.tasks.mail.send") as send:
+            sweep(); sweep()
+        self.assertEqual(send.call_count, 1)
+        self.assertIn("keep your Final Word sealed", send.call_args.args[1])
+
+    def test_no_second_warning_on_the_day_a_release_opens(self):
+        from .tasks import sweep
+        u = make_user()
+        with mock.patch("core.release.mail.send") as send:
+            release.open_release(u, "attest")
+            sweep()
+        self.assertEqual(send.call_count, 1)
+
+    def test_one_failed_contact_alert_does_not_resend_to_the_others(self):
+        from .tasks import sweep
+        u = make_user()
+        make_note(u, n_contacts=2)
+        u.last_checkin = timezone.now() - timedelta(days=u.checkin_interval_days + 31)
+        u.save()
+        bad = u.contacts.first().email
+        def send(to, *a):
+            if to == bad: raise RuntimeError("bounce")
+        with mock.patch("core.mail.send", side_effect=send) as m:
+            sweep()
+            sweep()
+        to = [c.args[0] for c in m.call_args_list]
+        self.assertEqual(to.count(bad), 2)
+        self.assertEqual(len([t for t in to if t not in (bad, u.email)]), 1)
+
+
+class ApiAuditTest(TestCase):
+    def test_register_rejects_common_password(self):
+        r = self.client.post("/api/auth/register", {"email": "a@x.io", "handle": "abc", "password": "password123"},
+                             content_type="application/json")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("password", r.json())
+
+    def test_reset_sets_password_and_signs_out(self):
+        from rest_framework.authtoken.models import Token
+        u = make_user()
+        Token.objects.create(user=u)
+        with mock.patch("core.mail.send") as send:
+            self.assertEqual(self.client.post("/api/auth/reset", {"email": u.email}, content_type="application/json").status_code, 202)
+            self.client.post("/api/auth/reset", {"email": "nobody@x.io"}, content_type="application/json")
+        self.assertEqual(send.call_count, 1)
+        link = send.call_args.args[2].split(": ", 1)[1].split()[0].replace("http://localhost:8000", "")
+        r = self.client.get(link)
+        self.assertEqual(r.status_code, 302)
+        r = self.client.post(r["Location"], {"new_password1": "a long new phrase 9", "new_password2": "a long new phrase 9"})
+        self.assertEqual(r["Location"], "/reset/done")
+        u.refresh_from_db()
+        self.assertTrue(u.check_password("a long new phrase 9"))
+        self.assertFalse(Token.objects.filter(user=u).exists())
+
+    def test_admin_only_from_allowed_ips(self):
+        with self.settings(ADMIN_ALLOW_IPS={"203.0.113.9"}):
+            self.assertEqual(self.client.get("/admin/", REMOTE_ADDR="198.51.100.1").status_code, 404)
+            self.assertEqual(self.client.get("/admin/", HTTP_X_FORWARDED_FOR="203.0.113.9").status_code, 302)
+
+    def test_admin_closed_in_production_without_an_allow_list(self):
+        with self.settings(ADMIN_ALLOW_IPS=set(), ADMIN_FAIL_CLOSED=True):
+            self.assertEqual(self.client.get("/admin/", REMOTE_ADDR="198.51.100.1").status_code, 404)
+
+    def test_login_limited_per_account_across_ips(self):
+        from . import api
+        make_user()
+        post = lambda pw, ip: self.client.post("/api/auth/login", {"email": "A@x.io", "password": pw},
+                                               content_type="application/json", REMOTE_ADDR=ip)
+        for i in range(api.ACCOUNT_FAILS):
+            self.assertEqual(post("wrong", f"198.51.100.{i}").status_code, 401)
+        self.assertEqual(post("pw", "198.51.100.200").status_code, 429)   # even the right password, for an hour
+
+    def test_android_handoff_names_the_package(self):
+        u = make_user()
+        _, contacts, _ = make_note(u, n_contacts=1)
+        r = self.client.get(f"/c/{contacts[0].access_token}", HTTP_USER_AGENT="Mozilla/5.0 (Linux; Android 15)")
+        self.assertContains(r, "package=com.paxiimus.antemortem")
+
+    def test_note_round_must_match_its_ciphertext(self):
+        import base64 as b64
+        from rest_framework.authtoken.models import Token
+        u = make_user()
+        Contact.objects.create(owner=u, name="c", email="c@x.io", share_ct=b"", share_nonce=b"")
+        chain, rnd = "52db9ba70e0cc0f6eaf7803dd07447a1f5477735fd3f661792ba94600c84e971", release.current_round() + 10**6
+        age = f"age-encryption.org/v1\n-> tlock {rnd} {chain}\nAAAA\n--- x\n".encode()
+        armored = "-----BEGIN AGE ENCRYPTED FILE-----\n" + b64.b64encode(age).decode() + "\n-----END AGE ENCRYPTED FILE-----\n"
+        e = lambda v: b64.b64encode(v).decode()
+        body = {"owner_copy_ct": e(b"o"), "owner_nonce": e(b"n" * 24), "body_ct": e(b"b"), "nonce": e(b"n" * 24),
+                "tlock_wrapped_key": e(armored.encode()), "tlock_round": rnd, "tlock_chain": chain, "shamir_threshold": 1}
+        auth = {"HTTP_AUTHORIZATION": f"Token {Token.objects.create(user=u).key}"}
+        put = lambda **kw: self.client.put("/api/note", {**body, **kw}, content_type="application/json", **auth)
+        self.assertEqual(put(tlock_round=rnd - 1).status_code, 400)
+        self.assertEqual(put(tlock_chain="q").status_code, 400)
+        self.assertEqual(put().status_code, 201)
+
+    def test_necropolis_cursor_accepts_naive_time(self):
+        self.assertEqual(self.client.get("/api/necropolis/?before=2026-01-01T00:00:00|5").status_code, 200)

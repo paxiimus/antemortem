@@ -13,6 +13,7 @@ urlpatterns = [
     path("auth/register", api.register),
     path("auth/login", api.login),
     path("auth/logout", api.logout),
+    path("auth/reset", api.reset),
     path("me", api.Me.as_view()),
     path("me/checkin", api.checkin),
     path("note", api.PublicNoteView.as_view()),

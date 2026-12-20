@@ -1,11 +1,12 @@
 from django.urls import path
 from django.views.generic import RedirectView
 
-from . import geo, views
+from . import views
 
 urlpatterns = [
     path("checkin/<token>", views.checkin),
-    path("geo/check", geo.check),
+    path("reset/<uidb64>/<token>", views.Reset.as_view()),
+    path("reset/done", views.reset_done),
     path("c/<token>", views.handoff, name="handoff"),
     path(".well-known/apple-app-site-association", views.apple_app_site_association),
     path(".well-known/assetlinks.json", views.assetlinks),

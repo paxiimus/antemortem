@@ -1,0 +1,8 @@
+# Assets skip the middleware (public/_routes.json), so their headers are set here. Pages get theirs from functions/_middleware.js.
+/*
+  X-Content-Type-Options: nosniff
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+/_astro/*
+  Cache-Control: public, max-age=31536000, immutable
+/site.js
+  Cache-Control: public, max-age=86400

@@ -1,4 +1,6 @@
-{% extends "core/base.html" %}{% block body %}{% if ask %}<h1>Still here?</h1>
+{% extends "core/base.html" %}{% block body %}{% if user.status == "released" %}<h1>Already released.</h1>
+<p>This Final Word has been released, and a release can't be undone. To ask for it to be taken down, write to contact@paxiimus.com.</p>
+{% elif ask %}<h1>Still here?</h1>
 <p>Confirm you're alive. This resets your check-in{% if user.status == "pending" %} and cancels the release that has started{% endif %}.</p>
 <form method="post">{% csrf_token %}<button>I'm still here</button></form>
 {% else %}<h1>Still here.</h1><p>Checked in. Next due {{ user.checkin_due|date:"j F Y" }}.</p>{% endif %}{% endblock %}

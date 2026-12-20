@@ -3,6 +3,7 @@ import { Alert, Text, View } from "react-native";
 import { useAtom, useAtomValue } from "jotai";
 import * as Clipboard from "expo-clipboard";
 import { api, ApiError, contactPassphrase, contactsAtom, decryptOwnerCopy, grantEveryoneEntries, publishNote, userAtom, vaultKeyAtom, type Contact } from "@antemortem/core";
+import { useGate } from "@/gate";
 import { Button, C, Card, Chip, Em, Err, Eyebrow, F, Field, haptic, Mono, P, R, Row, Screen, Title } from "@/ui";
 
 const orNull = <T,>(p: Promise<T>) => p.catch(e => { if (e instanceof ApiError && e.status === 404) return null; throw e; });
@@ -51,7 +52,13 @@ export default function Contacts() {
   const confirmRemove = (c: Contact) => Alert.alert(`Remove ${c.name}?`, "Your note is re-sealed for the contacts who remain. Vault entries addressed only to them won't go to anyone.", [
     { text: "Cancel", style: "cancel" }, { text: "Remove", style: "destructive", onPress: () => remove(c.id) },
   ]);
-  const copy = async (c: Contact) => { await Clipboard.setStringAsync(contactPassphrase(key, c.id)); haptic.ok(); setCopied(c.id); };
+  const gate = useGate(); const [want, setWant] = useState<number | null>(null);   // the gate prompt shows on this card
+  // Cleared after a minute (if it's still there), so the passphrase doesn't sit on the clipboard or sync to other devices.
+  const copy = async (c: Contact) => {
+    const p = contactPassphrase(key, c.id);
+    await Clipboard.setStringAsync(p); haptic.ok(); setCopied(c.id);
+    setTimeout(async () => { if (await Clipboard.getStringAsync().catch(() => "") === p) Clipboard.setStringAsync("").catch(() => {}); }, 60_000);
+  };
 
   return (
     <Screen tabs>
@@ -79,7 +86,8 @@ export default function Contacts() {
             <Chip t={c.attested_at ? "danger" : "mute"}>{c.attested_at ? "Confirmed" : "Standing by"}</Chip>
           </Row>
 
-          {reveal === c.id ? (
+          {want === c.id && gate.prompt}
+          {reveal === c.id && gate.revealed ? (
             <View style={{ gap: 10 }}>
               <Eyebrow color={C.ember}>Share passphrase for {c.name.split(" ")[0]}</Eyebrow>
               <View style={{ backgroundColor: C.sunken, borderRadius: R.md, borderWidth: 1, borderColor: C.line, padding: 14 }}>
@@ -93,7 +101,7 @@ export default function Contacts() {
             </View>
           ) : (
             <Row between>
-              <Button small kind="ghost" title="Show passphrase" onPress={() => setReveal(c.id)} />
+              <Button small kind="ghost" title="Show passphrase" onPress={() => { setWant(c.id); gate.reveal(() => setReveal(c.id)); }} />
               <Button small kind="quiet" title="Remove" onPress={() => confirmRemove(c)} />
             </Row>
           )}

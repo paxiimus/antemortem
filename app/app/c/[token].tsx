@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Alert, Text } from "react-native";
 import { useLocalSearchParams } from "expo-router";
 import { ApiError, attestDeath, fetchContactView, openContactVault, ready, type ContactView } from "@antemortem/core";
+import { useNoCapture } from "@/gate";
 import { Button, C, Card, Chip, Em, Err, Eyebrow, F, Field, haptic, P, Screen, Title } from "@/ui";
 
 export default function Contact() {
@@ -10,6 +11,7 @@ export default function Contact() {
   const [view, setView] = useState<ContactView | null>(null);
   const [pass, setPass] = useState(""); const [err, setErr] = useState<string | null>(null);
   const [entries, setEntries] = useState<{ title: string; body: string }[] | null>(null);
+  useNoCapture(!!entries?.length, "contact");
 
   const load = async () => { await ready; setView(await fetchContactView(token)); };
   useEffect(() => { load().catch(e => setErr(e.message)); }, [token]);
@@ -19,7 +21,7 @@ export default function Contact() {
   const attest = async () => {
     setErr(null);
     try { await attestDeath(token, view, pass); setPass(""); haptic.ok(); await load(); }
-    catch (e) { haptic.fail(); setErr(e instanceof ApiError ? `The server refused that (${e.status}). Try again later.` : "That share passphrase doesn't match."); }
+    catch (e) { haptic.fail(); setErr(e instanceof ApiError ? (e.status === 409 ? e.message : `The server refused that (${e.status}). Try again later.`) : "That share passphrase doesn't match."); }
   };
   const confirmAttest = () => Alert.alert(`Confirm ${name} has died?`, "This starts the release of their Final Word. They can still cancel it if they're alive.", [
     { text: "Cancel", style: "cancel" }, { text: "Confirm", style: "destructive", onPress: attest },

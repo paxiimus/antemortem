@@ -1,0 +1,4 @@
+{% extends "core/base.html" %}{% block body %}{% if done %}<h1>Password changed.</h1><p>Sign in with it in the app. Other devices have been signed out.</p>
+{% elif validlink %}<h1>New password</h1><p>For signing in. Your vault passphrase doesn't change.</p>
+<form method="post">{% csrf_token %}{{ form.as_p }}<button>Set password</button></form>
+{% else %}<h1>Link expired.</h1><p>Ask for a new one from the sign-in screen in the app.</p>{% endif %}{% endblock %}

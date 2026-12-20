@@ -27,6 +27,8 @@ LOCATION="${DN_LOCATION:-nbg1}"
 IMAGE="${DN_IMAGE:-ubuntu-24.04}"
 FW_NAME="${DN_FW_NAME:-$APP-fw}"
 SSHKEY_NAME="${DN_SSHKEY_NAME:-$APP-admin}"
+IP_NAME="${DN_IP_NAME:-$APP-ip}"                 # reserved IPv4: survives `make server-destroy`, so DNS never changes
+KEEP_IP="${KEEP_IP:-1}"
 : "${JUMP_IP:?set JUMP_IP}"; : "${ENV_FILE:?set ENV_FILE=/path/to/filled .env}"
 DEPLOY_KEY="${DEPLOY_KEY:-$HOME/.ssh/${APP}_deploy}"; DEPLOY_PUBKEY="${DEPLOY_PUBKEY:-$DEPLOY_KEY.pub}"
 ADMIN_PUBKEY="${ADMIN_PUBKEY:-$DEPLOY_PUBKEY}"
@@ -73,12 +75,28 @@ runcmd:
   - [ bash, -lc, "JUMP_IP=$JUMP_IP bash /root/server-bootstrap.sh >> /var/log/$APP-bootstrap.log 2>&1" ]
 YAML
 
+PIP=()
+if [ "$KEEP_IP" = 1 ]; then
+  if ! hcloud primary-ip describe "$IP_NAME" >/dev/null 2>&1; then
+    info "Reserving IPv4 $IP_NAME in $LOCATION (kept when the server is destroyed)"
+    hcloud primary-ip create --type ipv4 --name "$IP_NAME" --location "$LOCATION" >/dev/null 2>&1 || {
+      DC="$(hcloud datacenter list -o noheader -o columns=name,location | awk -v l="$LOCATION" '$2==l{print $1; exit}')"
+      [ -n "$DC" ] || die "no datacenter in $LOCATION"
+      hcloud primary-ip create --type ipv4 --name "$IP_NAME" --datacenter "$DC" >/dev/null; }
+  fi
+  PIP=(--primary-ipv4 "$IP_NAME")
+fi
+
 if hcloud server describe "$SERVER_NAME" >/dev/null 2>&1; then info "Server exists — resuming"
 else info "Creating $SERVER_NAME ($SERVER_TYPE, $LOCATION)"
   hcloud server create --name "$SERVER_NAME" --type "$SERVER_TYPE" --image "$IMAGE" --location "$LOCATION" \
-    --ssh-key "$SSHKEY_NAME" --firewall "$FW_NAME" --user-data-from-file "$CI"; fi
+    --ssh-key "$SSHKEY_NAME" --firewall "$FW_NAME" --user-data-from-file "$CI" "${PIP[@]}"; fi
 rm -f "$CI"
 IP="$(hcloud server ip "$SERVER_NAME")"; info "IP: $IP"; ssh-keygen -R "$IP" >/dev/null 2>&1 || true
+# First run: record the address so every make target finds the box.
+if [ -f "$REPO_ROOT/.deploy.env" ] && grep -q '^PROD_HOST=\(REPLACE_WITH_IP\)\?$' "$REPO_ROOT/.deploy.env"; then
+  sed -i.bak "s/^PROD_HOST=.*/PROD_HOST=$IP/" "$REPO_ROOT/.deploy.env" && rm -f "$REPO_ROOT/.deploy.env.bak"; info "PROD_HOST=$IP written to .deploy.env"
+fi
 
 SSHO=(-o StrictHostKeyChecking=accept-new -o ConnectTimeout=8 -i "$DEPLOY_KEY")
 info "Waiting for bootstrap…"
@@ -88,24 +106,31 @@ ssh "${SSHO[@]}" "deploy@$IP" 'cloud-init status --wait' || true
 info "Uploading compose, scripts, .env"
 scp "${SSHO[@]}" "$COMPOSE_FILE" "deploy@$IP:/opt/$APP/docker-compose.prod.yml"
 scp "${SSHO[@]}" "$REPO_ROOT/Caddyfile" "deploy@$IP:/opt/$APP/Caddyfile"
-scp -r "${SSHO[@]}" "$REPO_ROOT/site" "deploy@$IP:/opt/$APP/"
 scp "${SSHO[@]}" "$REPO_ROOT"/scripts/{deploy.sh,post-deploy-smoke.sh} "deploy@$IP:/opt/$APP/"
 scp "${SSHO[@]}" "$ENV_FILE" "deploy@$IP:/opt/$APP/.env"
-ssh "${SSHO[@]}" "deploy@$IP" "cd /opt/$APP && cp -f scripts/deploy.sh scripts/post-deploy-smoke.sh ./ && chmod 600 .env && chmod +x *.sh scripts/*.sh"
+ssh "${SSHO[@]}" "deploy@$IP" "cd /opt/$APP && chmod 600 .env && chmod +x deploy.sh post-deploy-smoke.sh"
+# Off-site backups: a local rclone config (remote "r2") means no `rclone config` on every new box.
+if [ -f "$REPO_ROOT/secrets/rclone.conf" ]; then
+  ssh "${SSHO[@]}" "deploy@$IP" "mkdir -p ~/.config/rclone && chmod 700 ~/.config/rclone"
+  scp "${SSHO[@]}" "$REPO_ROOT/secrets/rclone.conf" "deploy@$IP:.config/rclone/rclone.conf"
+  ssh "${SSHO[@]}" "deploy@$IP" "chmod 600 ~/.config/rclone/rclone.conf"
+else info "no secrets/rclone.conf: run rclone config on the box for off-site backups"; fi
 
 if [ -n "$GHCR_USER" ] && [ -n "$GHCR_PAT" ]; then
-  ssh "${SSHO[@]}" "deploy@$IP" "echo '$GHCR_PAT' | docker login ghcr.io -u '$GHCR_USER' --password-stdin"
+  # On stdin, not in the remote command: a command line is visible to every process on the box.
+  printf %s "$GHCR_PAT" | ssh "${SSHO[@]}" "deploy@$IP" "docker login ghcr.io -u '$GHCR_USER' --password-stdin"
 else info "skip GHCR login (set GHCR_USER + GHCR_PAT)"; fi
 
 if [ "$RUN_DEPLOY" = 1 ]; then
   ssh "${SSHO[@]}" "deploy@$IP" "cd /opt/$APP && docker compose -f docker-compose.prod.yml up -d db redis"
   ssh "${SSHO[@]}" "deploy@$IP" "cd /opt/$APP && for i in \$(seq 1 40); do docker compose -f docker-compose.prod.yml ps db | grep -qF '(healthy)' && exit 0; sleep 3; done; exit 1" || die "db never healthy"
-  ( cd "$REPO_ROOT" && make deploy-backend NO_CACHE=1 FORCE=1 PROD_HOST="$IP" )
+  ( cd "$REPO_ROOT" && make deploy-backend $([ "${FRESH:-1}" = 1 ] && echo NO_CACHE=1) FORCE=1 PROD_HOST="$IP" ) ||
+    die "first deploy failed. If only the last health check failed, the A record for DOMAIN isn't pointing at $IP yet: add it (DNS only), wait, then make health"
 fi
 
 cat <<DONE
 
   $SERVER_NAME up — $IP
-  Remaining: A record for DOMAIN → $IP (Caddy fetches the cert on first request);
-  rclone config on the box (remote 'r2') for backups; make superuser PROD_HOST=$IP …
+  Remaining, first time only: A record for DOMAIN → $IP, DNS only (Caddy fetches the cert on first request).
+  Then: make superuser; with no secrets/rclone.conf, rclone config on the box (remote 'r2').
 DONE

@@ -1,4 +1,6 @@
 import base64
+import re
+from datetime import timedelta
 
 from django.conf import settings
 from django.utils import timezone
@@ -43,8 +45,8 @@ class UserSerializer(serializers.ModelSerializer):
                     u.release_events.filter(outcome="vetoed", resolved_at__gt=note.updated_at).exists())
 
     def validate(self, d):
-        interval = d.get("checkin_interval_days", getattr(self.instance, "checkin_interval_days", 90))
-        horizon = d.get("tlock_horizon_days", getattr(self.instance, "tlock_horizon_days", 540))
+        interval = d.get("checkin_interval_days", getattr(self.instance, "checkin_interval_days", 300))
+        horizon = d.get("tlock_horizon_days", getattr(self.instance, "tlock_horizon_days", 600))
         if not 30 <= interval <= 365:
             raise serializers.ValidationError("check-in interval must be 30-365 days")
         if horizon < settings.MIN_TLOCK_MULTIPLIER * interval:
@@ -64,10 +66,22 @@ class RegisterSerializer(serializers.Serializer):
             raise serializers.ValidationError("An account with this email already exists.")
         return v
 
+    def validate(self, d):
+        from django.contrib.auth.password_validation import validate_password
+        from django.core.exceptions import ValidationError
+        try:
+            validate_password(d["password"], User(email=d["email"], username=d["handle"]))
+        except ValidationError as e:
+            raise serializers.ValidationError({"password": list(e.messages)})
+        return d
+
     def validate_handle(self, v):
         if User.objects.filter(handle=v).exists() or User.objects.filter(username=v).exists():
             raise serializers.ValidationError("That handle is taken.")
         return v
+
+
+NEW_ACCOUNT_DATED_DELAY_DAYS = 30
 
 
 class GrantSerializer(serializers.Serializer):
@@ -109,6 +123,12 @@ class VaultEntrySerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError({"release_on": "Pick the date it opens."})
             if "release_on" in d and d["release_on"] < timezone.localdate():
                 raise serializers.ValidationError({"release_on": "That date has passed."})
+            # Dated entries email their contacts. A new account could otherwise add strangers as contacts and
+            # mail them tomorrow, in a name it chose, from our sender: spam that costs a month per account.
+            first = timezone.localdate(u.date_joined) + timedelta(days=NEW_ACCOUNT_DATED_DELAY_DAYS)
+            if "release_on" in d and d["release_on"] < first:
+                raise serializers.ValidationError({"release_on": f"In your first {NEW_ACCOUNT_DATED_DELAY_DAYS} days, "
+                                                                 f"pick {first.day} {first:%B %Y} or later."})
         if release == "after_death" and not (1 <= (cur("release_delay_days") or 0) <= 36500):
             raise serializers.ValidationError({"release_delay_days": "Between 1 day and 100 years."})
         if "grants" in d:
@@ -144,6 +164,20 @@ class VaultEntrySerializer(serializers.ModelSerializer):
             e._prefetched_objects_cache.pop("grants", None)
 
 
+def tlock_stanza(wrapped: bytes):
+    """(round, chain hash) from the age header of a tlock ciphertext (armored, as tlock-js writes it), or None."""
+    try:
+        lines = bytes(wrapped).decode().strip().splitlines()
+        body = base64.b64decode("".join(lines[1:-1])) if lines[0].startswith("-----BEGIN AGE") else bytes(wrapped)
+        for line in body.split(b"\n"):
+            if line.startswith(b"-> tlock "):
+                _, _, rnd, chain = line.decode().split(" ")
+                return int(rnd), chain
+    except (ValueError, IndexError):
+        pass
+    return None
+
+
 class PublicNoteSerializer(serializers.ModelSerializer):
     owner_copy_ct = B64(max_bytes=settings.MAX_NOTE_BYTES)
     owner_nonce = B64(max_bytes=64)
@@ -155,6 +189,18 @@ class PublicNoteSerializer(serializers.ModelSerializer):
         model = PublicNote
         fields = ["owner_copy_ct", "owner_nonce", "body_ct", "nonce", "tlock_wrapped_key", "tlock_round", "tlock_chain",
                   "shamir_threshold", "updated_at"]
+
+    def validate(self, d):
+        # The sweep trusts tlock_round to know when the time lock opens. Make sure it's the round the key is
+        # really sealed to: a wrong one would start a release that can never complete, or none at all.
+        from .release import current_round
+        if not re.fullmatch(r"[0-9a-f]{64}", d["tlock_chain"]):
+            raise serializers.ValidationError({"tlock_chain": "Not a drand chain hash."})
+        if tlock_stanza(d["tlock_wrapped_key"]) != (d["tlock_round"], d["tlock_chain"]):
+            raise serializers.ValidationError({"tlock_round": "Doesn't match the time-lock ciphertext."})
+        if d["tlock_round"] <= current_round():
+            raise serializers.ValidationError({"tlock_round": "That round has already passed."})
+        return d
 
 
 class ContactSerializer(serializers.ModelSerializer):

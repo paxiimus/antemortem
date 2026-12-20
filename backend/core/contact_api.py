@@ -56,6 +56,11 @@ def contact_attest(req, token):
     o = c.owner
     if o.status == "released":
         return Response({"detail": "already released"}, 409)
+    # Only once the owner has missed a check-in. Before that, a share sent here would put the note key (or part
+    # of it) on the server, and in its backups, while the owner is alive and checking in.
+    if o.status == "alive" and timezone.now() < o.checkin_due:
+        return Response({"detail": f"{o.display_name or o.handle} hasn't missed a check-in, so a death can't be "
+                                   f"confirmed yet."}, 409)
     try:
         share = base64.b64decode(req.data["share"], validate=True)   # non-dict body: TypeError, caught below
     except Exception:

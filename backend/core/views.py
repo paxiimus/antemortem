@@ -1,7 +1,9 @@
 from django.conf import settings
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
+from django.contrib.auth.views import PasswordResetConfirmView
 from django.views.decorators.http import require_POST
+from rest_framework.authtoken.models import Token
 
 from .models import CheckIn, Condolence, Contact, PublicNote, User
 
@@ -10,18 +12,41 @@ def checkin(req, token):
     """GET only asks. Mail providers' link scanners open every URL in an email, and a GET that checked in
     would keep a dead user alive forever."""
     u = get_object_or_404(User, checkin_token=token)
-    if req.method != "POST":
-        return render(req, "core/checkin.html", {"user": u, "ask": True})
+    # A release is final: a check-in can't prove it's the owner and not someone with their phone or email.
+    # A Final Word comes down only through a report.
+    if u.status == "released" or req.method != "POST":
+        return render(req, "core/checkin.html", {"user": u, "ask": u.status != "released"})
     u.check_in()
     CheckIn.objects.create(user=u, via="email")
     return render(req, "core/checkin.html", {"user": u})
+
+
+class Reset(PasswordResetConfirmView):
+    """The link from /api/auth/reset. Setting a new password signs out every device."""
+    template_name = "core/reset.html"
+    success_url = "/reset/done"
+
+    def form_valid(self, form):
+        from django.core.cache import cache
+        r = super().form_valid(form)
+        Token.objects.filter(user=form.user).delete()
+        cache.delete(f"login-fails:{form.user.email.lower()}")
+        return r
+
+
+def reset_done(req):
+    return render(req, "core/reset.html", {"done": True})
 
 
 def handoff(req, token):
     """Contact links from email land here. Nothing is decrypted in the browser: the page
     deep-links into the app, which does the crypto with store-signed code."""
     c = get_object_or_404(Contact, access_token=token)
-    return render(req, "core/handoff.html", {"contact": c, "owner": c.owner, "token": token,
+    # Any Android app can claim the antemortem:// scheme and show a fake passphrase screen. An intent: link
+    # names the package, so Chrome opens only the real app (or its Play Store page).
+    app_link = (f"intent://c/{token}#Intent;scheme=antemortem;package=com.paxiimus.antemortem;end"
+                if "Android" in req.headers.get("User-Agent", "") else f"antemortem://c/{token}")
+    return render(req, "core/handoff.html", {"contact": c, "owner": c.owner, "app_link": app_link,
                                              "ios_url": settings.IOS_URL, "android_url": settings.ANDROID_URL})
 
 

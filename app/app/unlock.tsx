@@ -5,6 +5,7 @@ import { decryptOwnerCopy, publishNote, readEntries, unlock } from "@antemortem/
 import { contactsAtom, unlockedAtom, userAtom, vaultKeyAtom, type Contact, type Entry, type NoteCt } from "@antemortem/core";
 import { View } from "react-native";
 import { bio, bioLabel, BioLabel } from "@/biometric";
+import { isSignInPassword } from "@/signin";
 import { Button, C, Em, Err, Eyebrow, Field, haptic, P, Row, Screen, Title } from "@/ui";
 
 const QUICKNET_GENESIS = 1692803367, PERIOD = 3;
@@ -43,6 +44,7 @@ export default function Unlock() {
   const open = async (getKey: () => Uint8Array, typed: boolean) => {
     setErr(null);
     if (typed && fresh && pass !== again) return setErr("The two passphrases don't match.");
+    if (typed && fresh && isSignInPassword(pass)) return setErr("Use something different from your sign-in password. The server sees that one; it must never see this.");
     const loaded = await Promise.all([
       api<Contact[]>("/contacts/"), orNull(api<NoteCt>("/note")), api<Entry[]>("/vault/"),
     ]).catch((e: any) => { setErr(`Couldn't reach the server. ${e?.message ?? ""}`); return null; });
@@ -65,7 +67,8 @@ export default function Unlock() {
 
     // Re-seal when the lock is past half its horizon, so the round never arrives while we're alive.
     const halfway = roundAt(Date.now() + user.tlock_horizon_days * 43_200_000);
-    const resealed = !!note && text !== null && (note.tlock_round < halfway || !!user.reseal_needed);
+    // A released note can't be changed (the server answers 409), so never try: it would lock the owner out.
+    const resealed = !!note && text !== null && user.status !== "released" && (note.tlock_round < halfway || !!user.reseal_needed);
     if (resealed) {
       try { await publishNote(key, user, contacts, text!); }
       catch (e: any) { return setErr(`Couldn't re-seal your note, so the vault stays locked. Try again. ${e.message ?? ""}`); }

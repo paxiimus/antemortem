@@ -17,6 +17,7 @@ x-app: &app
   environment:
     - DB_HOST=db
     - CELERY_BROKER_URL=redis://redis:6379/0
+    - CACHE_REDIS_URL=redis://redis:6379/1
     - ANTEMORTEM_ENV=production
     - ANTEMORTEM_AUTO_MIGRATE=0
   depends_on:
@@ -25,15 +26,13 @@ x-app: &app
 
 services:
   caddy:
-    image: caddy:2-alpine
+    image: caddy:2.11-alpine   # minor pinned: patch releases only; bump on purpose
     restart: always
     ports: ["80:80", "443:443", "443:443/udp"]
     environment:
       DOMAIN: "${DOMAIN:?DOMAIN must be set in .env}"
-      SITE_DOMAIN: "${SITE_DOMAIN:?SITE_DOMAIN must be set in .env}"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - ./site:/srv/site:ro          # landing page; `make deploy-site` updates it live
       - caddy_data:/data
       - caddy_config:/config
     depends_on: [backend]

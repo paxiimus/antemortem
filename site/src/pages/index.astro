@@ -1,0 +1,185 @@
+---
+import Base from "../layouts/Base.astro";
+const description = "Write your Final Word now. It stays encrypted while you check in, and is published to the Necropolis when you stop. An open-source dead man's switch.";
+const ld = {
+  "@context": "https://schema.org",
+  "@graph": [
+    { "@type": "WebSite", "@id": "https://antemortem.fyi/#site", "url": "https://antemortem.fyi/", "name": "Ante Mortem" },
+    { "@type": "SoftwareApplication", "name": "Ante Mortem", "url": "https://antemortem.fyi/",
+      "applicationCategory": "LifestyleApplication", "operatingSystem": "Android, iOS",
+      "description": description, "isAccessibleForFree": true,
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+      "codeRepository": "https://github.com/paxiimus/antemortem",
+      "author": { "@type": "Person", "name": "Paxiimus", "url": "https://www.youtube.com/@paxiimus" } }
+  ]
+};
+const BUILD = "https://www.youtube.com/@paxiimus";
+const SOURCE = "https://github.com/paxiimus/antemortem";
+const NECROPOLIS = "https://api.antemortem.fyi/necropolis/";
+
+// Invented. First names only, so no real person is put in the frame.
+const words = [
+  { by: "Mara L.", years: "1949–2025", text: "Pay Tomas back first. The blue ledger is in the bottom drawer. I was never angry about the boat." },
+  { by: "Colin A.", years: "1961–2025", text: "It was me who reversed into the Hendersons' gate in 1994. Dad paid for it. Sorry, Dad. Sorry, Hendersons." },
+  { by: "Rosa D.", years: "1938–2024", text: "I never liked fishing. I went every Sunday for forty-one years because he asked me to. I'd go again." },
+  { by: "Desmond K.", years: "1957–2025", text: "For the record, it was a seven-iron. The video is on the grey hard drive. I win." },
+  { by: "Grace T.", years: "1944–2025", text: "The secret in the stew is anchovies. It always was. Tell your aunt." },
+  { by: "Wendell O.", years: "1970–2025", text: "Play all of side two at the funeral. Not the single. The whole side. Nobody leaves early." },
+  { by: "Paulo M.", years: "1952–2024", text: "Ines, I should have said yes in Lisbon. I've thought about it most days since." },
+];
+---
+<Base title="Ante Mortem · An open-source dead man's switch" description={description} ld={ld}>
+
+  <nav>
+    <a class="mark" href="#top">Ante Mortem<i>.</i></a>
+    <div class="links">
+      <a href="#necropolis">The Necropolis</a>
+      <a href="#how">How it works</a>
+      <a href="#trust">Trust</a>
+      <a href={SOURCE}>Source</a>
+    </div>
+  </nav>
+
+  <main id="top">
+    <div class="hero">
+      <div class="pitch">
+        <p class="def"><b>ante mortem</b> <i>(adj.)</i> made before death.</p>
+        <h1>Have the final word.</h1>
+        <p class="lede">Write something now. Ante Mortem keeps it sealed while you're alive and publishes it when you're not. Until then nobody can read it: not your family, not us.</p>
+        <p class="sub">Check in at least once every 300 days. Stop, and the people you trust are asked to confirm you're gone.</p>
+        <div class="cta">
+          <a class="btn primary" href={BUILD}>Watch it being built</a>
+          <a class="btn" href={SOURCE}>Read the source</a>
+        </div>
+        <p class="status">Pre-alpha. Not in the App Store or Google Play yet.</p>
+      </div>
+
+      <div class="seal" id="seal" data-open="false">
+        <div class="seal-head">
+          <span class="cap">Example Final Word</span>
+          <span class="state" id="state">Sealed</span>
+        </div>
+        <div class="note" id="note" aria-label="Example note, sealed"></div>
+        <div class="ctl">
+          <div class="readout">
+            <b id="dayOut">Day 0 without a check-in</b>
+            <span class="cap">Checks in every 300 days</span>
+          </div>
+          <div>
+            <input type="range" id="days" min="0" max="1000" value="0" aria-label="Days without a check-in" aria-describedby="stage">
+            <div class="ticks" aria-hidden="true">
+              <span class="t-due">300</span>
+              <span class="t-ask">330</span>
+              <span class="pub t-pub">349</span>
+            </div>
+          </div>
+          <p class="stage" id="stage" aria-live="polite"></p>
+          <div class="btns">
+            <button type="button" class="go" id="silent">Go silent</button>
+            <button type="button" id="still">Still here</button>
+          </div>
+          <p class="flash" id="flash" aria-live="polite"></p>
+          <p class="key">Drag it, or press Go silent. Assumes both contacts confirm on day 335. The first 300 days are squeezed.</p>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <section class="idea">
+    <h2>Everyone gets a say after you die. Except you.</h2>
+    <p>Eulogies, obituaries, the stories at the wake: all written by other people. A Final Word is yours. A confession, an instruction, the end of an argument, a goodbye. It's encrypted on your phone, published once you're gone, and readable by anyone.</p>
+  </section>
+
+  <section id="necropolis" class="stone">
+    <div class="stone-in">
+      <div class="stone-head">
+        <h2>The Necropolis</h2>
+        <p>Every released Final Word gets a public page, on the web and in the app. No scripts, no tracking, no ads. These are invented, to show the kind of thing people leave.</p>
+      </div>
+      <ul class="words">
+        {words.map(w => (
+          <li>
+            <blockquote>{w.text}</blockquote>
+            <p class="by">{w.by} <span>{w.years}</span></p>
+          </li>
+        ))}
+      </ul>
+      <p class="stone-foot"><a href={NECROPOLIS}>Browse the Necropolis</a></p>
+    </div>
+  </section>
+
+  <section class="leave">
+    <h2>One word for everyone. Letters for the few.</h2>
+    <div class="compare" role="table" aria-label="Final Word and vault compared">
+      <div class="row head" role="row">
+        <span role="columnheader"></span>
+        <span role="columnheader">Final Word</span>
+        <span role="columnheader">Vault</span>
+      </div>
+      <div class="row" role="row">
+        <span role="rowheader">Who reads it</span>
+        <span role="cell">Anyone. It's public, in the Necropolis.</span>
+        <span role="cell">Only the contacts you pick, entry by entry.</span>
+      </div>
+      <div class="row" role="row">
+        <span role="rowheader">When it opens</span>
+        <span role="cell">After your contacts confirm you're gone and a 14-day cooling-off passes.</span>
+        <span role="cell">When you die, a set time after, or on a date you choose.</span>
+      </div>
+      <div class="row" role="row">
+        <span role="rowheader">For example</span>
+        <span role="cell">“I was never angry about the boat.”</span>
+        <span role="cell">The joint account's passwords, for Ana only. A letter Ben gets on his 18th birthday. The deeds, a year after.</span>
+      </div>
+    </div>
+  </section>
+
+  <section id="how">
+    <h2>How it works</h2>
+    <p class="intro">The defaults, for someone who checks in every 300 days. You can choose anything from 30 to 365.</p>
+    <ol class="timeline">
+      <li><span class="day">Day 0</span><div><h3>Write and seal</h3><p>Your Final Word and vault are encrypted on your phone before they leave it. Then you check in: a tap on Still here in the app, or the link in an email.</p></div></li>
+      <li><span class="day">Day 300</span><div><h3>Check-in due</h3><p>You get a reminder, then two more a week apart. Any check-in resets the clock to day 0.</p></div></li>
+      <li><span class="day">Day 330</span><div><h3>Your contacts are asked</h3><p>Each is emailed: has anyone heard from you? Every one of them has to confirm. One holdout and nothing is released.</p></div></li>
+      <li><span class="day">+14 days</span><div><h3>Cooling-off</h3><p>You're warned by email every day. One check-in cancels the release.</p></div></li>
+      <li><span class="day">Released</span><div><h3>It's published</h3><p>Your Final Word goes to the Necropolis and your vault entries open for their contacts. It can't be recalled.</p></div></li>
+    </ol>
+    <p class="backstop">If your contacts never act, a time lock on the drand network opens the Final Word anyway, on a date 300 to 600 days ahead. Unlocking the app keeps pushing that date back. Checking in by email doesn't.</p>
+  </section>
+
+  <section id="trust">
+    <h2>The server never holds a key.</h2>
+    <div class="facts">
+      <div class="fact"><h3>Keys stay on your phone</h3><p>Your vault key comes from your passphrase and never leaves the device. There's no web app that could leak it.</p>
+        <p class="tags"><code>Argon2id</code> <code>XChaCha20-Poly1305</code></p></div>
+      <div class="fact"><h3>Two ways to open, neither ours</h3><p>The Final Word's key is split between your contacts, and also locked to a future round of the drand beacon. The server holds no share of either.</p>
+        <p class="tags"><code>Shamir k-of-k</code> <code>drand tlock</code></p></div>
+      <div class="fact"><h3>A subpoena gets ciphertext</h3><p>The database holds encrypted blobs, email addresses and dates. That's everything there is to hand over.</p>
+        <p class="tags"><code>no key shares</code> <code>no plaintext</code></p></div>
+    </div>
+  </section>
+
+  <section id="limits">
+    <h2>What it can't do</h2>
+    <ul class="limits">
+      <li>Nobody has audited the code. One person wrote and reviewed it.</li>
+      <li>Lose your vault passphrase and the vault is gone. There's no reset, by design.</li>
+      <li>A Final Word isn't a will. It has no legal effect.</li>
+      <li>Stop checking in by accident and it can still be published. Tell your contacts, and pick an interval longer than your longest time off grid.</li>
+      <li>The time lock depends on the drand network staying online.</li>
+      <li>Check in only by email and the time lock still runs out. Then we could read your Final Word, and your next missed check-in starts the 14-day cooling-off without asking your contacts. Open the app now and then.</li>
+    </ul>
+    <p class="lic">The server is AGPL-3.0: run it, change it, publish your changes. The app and the crypto are MIT. Report security issues to <a href="mailto:contact@paxiimus.com">contact@paxiimus.com</a>.</p>
+  </section>
+
+  <section class="close">
+    <h2>Still here?</h2>
+    <p>Then there's time to write it.</p>
+    <div class="cta">
+      <a class="btn primary" href={BUILD}>Watch it being built</a>
+      <a class="btn" href={SOURCE}>Read the source</a>
+    </div>
+  </section>
+
+  <script is:inline slot="end" src="/site.js" defer></script>
+</Base>

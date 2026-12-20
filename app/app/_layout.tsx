@@ -10,6 +10,8 @@ import { IBMPlexMono_400Regular, IBMPlexMono_500Medium } from "@expo-google-font
 import { Provider, useAtom, useSetAtom } from "jotai";
 import { StatusBar } from "expo-status-bar";
 import { api, ApiError, ready, setToken, tokenAtom, userAtom, vaultKeyAtom, type User } from "@antemortem/core";
+import * as ScreenCapture from "expo-screen-capture";
+import { revealedAtom, useNoCapture } from "@/gate";
 import { tokenStore } from "@/platform";
 import { Button, C, F, P, Screen, Title } from "@/ui";
 
@@ -22,12 +24,18 @@ function RootNavigator() {
   const [token, setTok] = useAtom(tokenAtom);
   const setUser = useSetAtom(userAtom);
   const [key, setKey] = useAtom(vaultKeyAtom);
+  const [revealed, setRevealed] = useAtom(revealedAtom);
+  useNoCapture(revealed, "vault");
+  // iOS: blur the app-switcher preview. Android's equivalent is the capture block above.
+  useEffect(() => { ScreenCapture.enableAppSwitcherProtectionAsync?.(0.9).catch(() => {}); }, []);
+  useEffect(() => { if (!key) setRevealed(false); }, [key]);
 
   // The key lives in memory. Drop it after five minutes in the background, so a phone left unlocked
   // in someone else's hands doesn't come with an open vault.
   useEffect(() => {
     let left = 0;
     const sub = AppState.addEventListener("change", s => {
+      if (s !== "active") setRevealed(false);   // hidden before the app-switcher snapshot is taken
       if (s === "background") left = Date.now();
       else if (s === "active") { if (left && Date.now() - left > LOCK_AFTER_MS) setKey(null); left = 0; }
     });

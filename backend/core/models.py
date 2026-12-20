@@ -20,13 +20,14 @@ class User(AbstractUser):
     status = models.CharField(max_length=10, default="alive",
                               choices=[("alive", "alive"), ("lapsed", "lapsed"),
                                        ("pending", "pending release"), ("released", "released")])
-    checkin_interval_days = models.PositiveIntegerField(default=90)
-    tlock_horizon_days = models.PositiveIntegerField(default=540)
+    checkin_interval_days = models.PositiveIntegerField(default=300)
+    tlock_horizon_days = models.PositiveIntegerField(default=600)    # >= 2x the interval
     last_checkin = models.DateTimeField(default=timezone.now)
     checkin_token = models.CharField(max_length=64, default=token, db_index=True)  # one-click email check-in
     nags_sent = models.PositiveSmallIntegerField(default=0)         # overdue reminders sent this lapse
     contacts_alerted_at = models.DateTimeField(null=True, blank=True)  # contacts asked "has anyone heard from them?"
     released_at = models.DateTimeField(null=True, blank=True)          # when the release happened; starts "after I die" timers
+    reseal_reminded_at = models.DateTimeField(null=True, blank=True)   # last "open the app to keep it sealed" email
 
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = ["username"]
@@ -45,6 +46,7 @@ class User(AbstractUser):
         # They're alive, so any attestation was wrong. Drop it, and the plain shares that came with it:
         # with every share submitted, the server could decrypt the note.
         self.contacts.exclude(attested_at=None, submitted_share=None).update(attested_at=None, submitted_share=None)
+        self.contacts.exclude(alerted_at=None).update(alerted_at=None)
         if self.status in ("lapsed", "pending"):
             self.status = "alive"
             self.release_events.filter(outcome="").update(outcome="vetoed", resolved_at=timezone.now())
@@ -119,6 +121,7 @@ class Contact(models.Model):
     email = models.EmailField()
     access_token = models.CharField(max_length=64, default=token, unique=True)
     attested_at = models.DateTimeField(null=True, blank=True)
+    alerted_at = models.DateTimeField(null=True, blank=True)   # sent "has anyone heard from them?"
     # Contact's Shamir share, encrypted client-side to a passphrase the owner gives them offline.
     share_ct = models.BinaryField()
     share_nonce = models.BinaryField(max_length=24)

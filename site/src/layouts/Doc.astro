@@ -1,0 +1,15 @@
+---
+import Base from "./Base.astro";
+interface Props { title: string; description: string; noindex?: boolean }
+---
+<Base {...Astro.props}>
+  <nav>
+    <a class="mark" href="/">Ante Mortem<i>.</i></a>
+    <div class="doclinks">
+      <a href="/privacy">Privacy</a>
+      <a href="/terms">Terms</a>
+      <a href="/support">Help</a>
+    </div>
+  </nav>
+  <main class="doc"><slot /></main>
+</Base>

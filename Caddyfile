@@ -6,7 +6,7 @@
         X-Content-Type-Options nosniff
         Referrer-Policy strict-origin-when-cross-origin
         # Server pages carry no JavaScript at all; keys only ever touch the mobile app.
-        Content-Security-Policy "default-src 'self'; script-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
+        Content-Security-Policy "default-src 'self'; script-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'"
         -Server
     }
     request_body {
@@ -19,33 +19,5 @@
     }
 }
 
-# Landing page: static files only. No third-party requests (fonts are self-hosted), no inline code.
-{$SITE_DOMAIN} {
-    encode zstd gzip
-    root * /srv/site
-    # Country block: pages ask the backend first (core/geo.py). Assets aren't checked; they're useless alone.
-    @page path / /*.html
-    forward_auth @page backend:8000 {
-        uri /geo/check
-        header_up Host {$DOMAIN}
-    }
-    file_server
-    header {
-        Strict-Transport-Security "max-age=31536000; includeSubDomains"
-        X-Content-Type-Options nosniff
-        Referrer-Policy no-referrer
-        Permissions-Policy "camera=(), microphone=(), geolocation=(), interest-cohort=()"
-        Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-        -Server
-    }
-    @assets path /fonts/* /site.css /site.js /fonts.css
-    header @assets Cache-Control "public, max-age=86400"
-    # Contact and memorial links live on the API host; send stray ones there.
-    redir /c/* https://{$DOMAIN}{uri}
-    redir /necropolis* https://{$DOMAIN}{uri}
-    redir /cemetery/* https://{$DOMAIN}{uri}
-}
-
-www.{$SITE_DOMAIN} {
-    redir https://{$SITE_DOMAIN}{uri} permanent
-}
+# The landing page (antemortem.fyi) is on Cloudflare Pages: see site/. This box serves the API host only,
+# with no CDN in front, so nobody but this server sees app traffic in plaintext.

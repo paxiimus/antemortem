@@ -8,6 +8,7 @@ import subprocess
 from datetime import timedelta
 
 from django.conf import settings
+from django.db import transaction
 from django.utils import timezone
 
 from . import final_word, mail, shamir
@@ -23,13 +24,17 @@ def current_round(now=None) -> int:
 
 
 def open_release(user: User, trigger: str) -> ReleaseEvent:
-    if user.release_events.filter(outcome="").exists():
-        return user.release_events.get(outcome="")
-    user.status = "pending"
-    user.save(update_fields=["status"])
-    ev = ReleaseEvent.objects.create(
-        user=user, trigger=trigger,
-        cooling_off_until=timezone.now() + timedelta(days=settings.ATTESTATION_COOLING_OFF_DAYS))
+    # Locked: the last two contacts confirming at the same moment must open one release, not two.
+    with transaction.atomic():
+        User.objects.select_for_update().filter(pk=user.pk).first()
+        ev = user.release_events.filter(outcome="").first()
+        if ev:
+            return ev
+        user.status = "pending"
+        user.save(update_fields=["status"])
+        ev = ReleaseEvent.objects.create(
+            user=user, trigger=trigger,
+            cooling_off_until=timezone.now() + timedelta(days=settings.ATTESTATION_COOLING_OFF_DAYS))
     warn_owner(user, ev)
     return ev
 
@@ -55,6 +60,9 @@ def try_release(user: User) -> bool:
     if note:
         plain = _decrypt_via_shamir(note) or _decrypt_via_tlock(note)
         if plain is None:
+            # Contacts' shares don't open it (it was re-sealed for a different set of contacts) and the time
+            # lock hasn't opened yet. It stays pending, and releases when the time lock does.
+            log.warning("release of user %s is due but the note can't be opened yet", user.pk)
             return False
         note.body_plain, note.released_at = final_word.decode(plain)["text"], timezone.now()
         note.save()
@@ -97,7 +105,12 @@ def _decrypt_via_tlock(note):
     if out.returncode:
         log.error("tlock CLI exit %s for note %s: %s", out.returncode, note.pk, out.stderr[-500:])
         return None
-    return _aead_open(base64.b64decode(out.stdout.strip()), note)
+    try:   # strict: stray output mixed into stdout must fail loudly, not decode to a wrong key
+        key = base64.b64decode(out.stdout.strip(), validate=True)
+    except ValueError:
+        log.error("tlock CLI printed something other than a key for note %s", note.pk)
+        return None
+    return _aead_open(key, note)
 
 
 def _aead_open(key: bytes, note: PublicNote):

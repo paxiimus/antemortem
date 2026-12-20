@@ -4,6 +4,7 @@ import { useSetAtom } from "jotai";
 import { api, setToken, tokenAtom, userAtom, type User } from "@antemortem/core";
 import { open } from "@/links";
 import { tokenStore } from "@/platform";
+import { rememberSignIn } from "@/signin";
 import { Button, C, Em, Err, Eyebrow, Field, haptic, Mono, P, Row, Screen, Title } from "@/ui";
 
 export default function Register() {
@@ -14,6 +15,7 @@ export default function Register() {
     setErr(null);
     try {
       const r = await api<User & { token: string }>("/auth/register", { method: "POST", json: f });
+      rememberSignIn(f.password);
       setToken(r.token); await tokenStore.set(r.token); setUser(r); setTok(r.token);
     } catch (e: any) { haptic.fail(); setErr(e.message); }
   };

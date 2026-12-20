@@ -86,6 +86,8 @@ export const newEntryKey = () => sodium.randombytes_buf(32);
 export async function sealNote(opts: {
   text: string; contactPassphrases: string[]; horizonDays: number; client?: ChainClient;
 }) {
+  const n = opts.contactPassphrases.length;
+  if (n < 1) throw new Error("at least one contact");
   const client = getClient(opts.client);
   const info = await client.chain().info();
   const key = sodium.randombytes_buf(32);
@@ -93,8 +95,6 @@ export async function sealNote(opts: {
   const round = roundAt(Date.now() + opts.horizonDays * 86_400_000, info);
   const tlocked = await timelockEncrypt(round, Buffer.from(key), client);
 
-  const n = opts.contactPassphrases.length;
-  if (n < 1) throw new Error("at least one contact");
   const shares = n === 1 ? [key.slice()] : split(key, n, n, sodium.randombytes_buf);
   const contactShares = opts.contactPassphrases.map((pass, i) => wrapShare(shares[i], pass));
   key.fill(0);

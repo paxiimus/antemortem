@@ -1,12 +1,13 @@
 import { Tabs } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
+import type { ColorValue } from "react-native";
 import { C, F } from "@/ui";
 
 type Icon = keyof typeof Ionicons.glyphMap;
 const tab = (title: string, icon: Icon) => ({
   title,
-  tabBarIcon: ({ color, focused }: { color: string; focused: boolean }) =>
-    <Ionicons name={(focused ? icon.replace("-outline", "") : icon) as Icon} size={22} color={color} />,
+  tabBarIcon: ({ color, focused }: { color: ColorValue; focused: boolean }) =>
+    <Ionicons name={(focused ? icon.replace("-outline", "") : icon) as Icon} size={22} color={color as string} />,
 });
 
 export default function Layout() {

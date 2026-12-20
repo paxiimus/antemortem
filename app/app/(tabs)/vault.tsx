@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { Alert, Pressable, Text, View } from "react-native";
 import { useAtomValue } from "jotai";
 import {
@@ -6,6 +6,7 @@ import {
   type Access, type Entry,
 } from "@antemortem/core";
 import { AccessPicker, accessProblem, describe, EVERYONE_AT_DEATH } from "@/access";
+import { useGate, useNoCapture } from "@/gate";
 import { Button, C, Card, Em, Err, Eyebrow, F, Field, haptic, Mono, P, Row, Screen, Title } from "@/ui";
 
 const fmt = (s: string) => new Date(s).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
@@ -54,6 +55,8 @@ export default function Vault() {
     { text: "Cancel", style: "cancel" }, { text: "Delete", style: "destructive", onPress: () => del(id) },
   ]);
   const composeProblem = accessProblem(access);
+  const gate = useGate(); useNoCapture(composing, "compose"); const [want, setWant] = useState<number | "all" | null>(null);   // where the gate prompt shows
+  const shown = gate.revealed;
 
   return (
     <Screen tabs>
@@ -68,7 +71,13 @@ export default function Vault() {
           {composeProblem && <P small dim>{composeProblem}</P>}
           <Button title="Encrypt and save" onPress={add} disabled={!title || !body || !!composeProblem} />
         </Card>
-      ) : <Button title="New entry" kind="ghost" onPress={() => setComposing(true)} />}
+      ) : <Row>
+          <Button title="New entry" kind="ghost" onPress={() => setComposing(true)} />
+          {entries.length > 0 && (shown
+            ? <Button title="Hide contents" kind="quiet" onPress={() => { gate.hide(); setOpen(null); setEditing(null); }} />
+            : <Button title="Show contents" kind="quiet" onPress={() => { setWant("all"); gate.reveal(); }} />)}
+        </Row>}
+      {want === "all" && gate.prompt}
       <Err e={err} />
       {unreadable > 0 && <Err e={`${unreadable} ${unreadable === 1 ? "entry" : "entries"} couldn't be decrypted on this phone.`} />}
 
@@ -80,10 +89,13 @@ export default function Vault() {
       )}
 
       {entries.map(e => (
-        <Pressable key={e.id} onPress={() => setOpen(open === e.id ? null : e.id)} accessibilityRole="button" accessibilityHint="Shows the whole entry">
+        <Fragment key={e.id}>
+        <Pressable onPress={() => { setWant(e.id); gate.reveal(() => setOpen(open === e.id ? null : e.id)); }} accessibilityRole="button" accessibilityHint="Shows the whole entry">
           <Card>
             <Text style={{ fontFamily: F.display, fontSize: 24, lineHeight: 28, color: C.fg }}>{e.title}</Text>
-            <Text style={{ color: C.mute, fontSize: 15, lineHeight: 22 }} numberOfLines={open === e.id ? undefined : 2} selectable={open === e.id}>{e.body}</Text>
+            {shown
+              ? <Text style={{ color: C.mute, fontSize: 15, lineHeight: 22 }} numberOfLines={open === e.id ? undefined : 2} selectable={open === e.id}>{e.body}</Text>
+              : <Mono color={C.faint} size={13}>•••• hidden</Mono>}
             <Mono color={C.ember} size={12}>{describe(e.access, contacts)}</Mono>
             {editing?.id === e.id ? (
               <View style={{ gap: 12 }}>
@@ -97,7 +109,7 @@ export default function Vault() {
             ) : (
               <Row between>
                 <Mono color={C.faint} size={12}>{fmt(e.updated_at)}</Mono>
-                {open === e.id && (
+                {shown && open === e.id && (
                   <Row>
                     <Button small kind="ghost" title="Who and when" onPress={() => setEditing({ id: e.id, a: e.access })} />
                     <Button small kind="danger" title="Delete" onPress={() => confirmDel(e.id, e.title)} />
@@ -107,6 +119,8 @@ export default function Vault() {
             )}
           </Card>
         </Pressable>
+        {want === e.id && gate.prompt}
+        </Fragment>
       ))}
     </Screen>
   );

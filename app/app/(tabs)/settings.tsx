@@ -64,7 +64,7 @@ export default function Settings() {
 
       <Card label="Timing">
         <Field label="Check in every (days)" value={f.checkin_interval_days} onChangeText={set("checkin_interval_days")} keyboardType="number-pad" hint="30 to 365. Longer than your longest trip." />
-        <Field label="Time lock (days)" value={f.tlock_horizon_days} onChangeText={set("tlock_horizon_days")} keyboardType="number-pad" hint="Opens your note if your contacts never act. Pushed back each time you open the app." />
+        <Field label="Time lock (days)" value={f.tlock_horizon_days} onChangeText={set("tlock_horizon_days")} keyboardType="number-pad" hint="Opens your note if your contacts never act. Pushed back each time you open the app. Checking in by email doesn't." />
         {problem && <P small dim>{problem}</P>}
         <Err e={err} />
         <Button title={saved ? "Saved" : "Save"} onPress={save} disabled={!!problem || saved} />

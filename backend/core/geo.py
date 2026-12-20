@@ -10,11 +10,11 @@ import logging
 import os
 
 from django.conf import settings
-from django.http import HttpResponse, JsonResponse
+from django.http import Http404, HttpResponse, JsonResponse
 from django.template.loader import render_to_string
 
 log = logging.getLogger(__name__)
-EXEMPT = ("/api/health/", "/.well-known/", "/checkin/", "/geo/check")
+EXEMPT = ("/api/health/", "/.well-known/", "/checkin/")
 _cache: dict = {}
 
 
@@ -75,11 +75,11 @@ class GeoBlockMiddleware:
         self.get_response = get_response
 
     def __call__(self, req):
-        if not req.path.startswith(EXEMPT) and blocked(client_ip(req)):
+        ip = client_ip(req)
+        if not req.path.startswith(EXEMPT) and blocked(ip):
             return refusal(req)
+        if (req.path.startswith("/admin/") and (settings.ADMIN_ALLOW_IPS or settings.ADMIN_FAIL_CLOSED)
+                and ip not in settings.ADMIN_ALLOW_IPS):
+            raise Http404   # the admin login has no rate limit; don't offer it to the internet
         return self.get_response(req)
 
-
-def check(req):
-    """For Caddy's forward_auth on the landing site: 204 lets the page through, anything else is shown instead."""
-    return refusal(req) if blocked(client_ip(req)) else HttpResponse(status=204)

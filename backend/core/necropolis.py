@@ -4,7 +4,9 @@ Built to grow: `FILTERS` maps a query parameter to a queryset filter, so browsin
 later is a new entry there plus the fields it filters on (filled from the sealed envelope at
 release, see final_word.py). Paging is by cursor on released_at, which stays correct as notes
 are added and works the same under any filter."""
-from datetime import datetime
+from datetime import datetime, timezone as dt_timezone
+
+from django.utils import timezone
 
 from django.db.models import Q
 from django.db.models.functions import Substr
@@ -57,6 +59,8 @@ def index(req):
         ts, _, pk = before.partition("|")
         try:
             ts = datetime.fromisoformat(ts)
+            if timezone.is_naive(ts):
+                ts = timezone.make_aware(ts, dt_timezone.utc)
             qs = qs.filter(Q(released_at__lt=ts) | Q(released_at=ts, pk__lt=int(pk))) if pk else qs.filter(released_at__lt=ts)
         except ValueError:
             return Response({"before": "use the 'next' value from the previous page"}, 400)

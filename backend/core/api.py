@@ -12,6 +12,9 @@ from rest_framework.throttling import AnonRateThrottle
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from django.conf import settings
+
+from . import mail
 from .limits import HasDiskSpace
 from .models import CheckIn, Contact, PublicNote, User, VaultEntry, VaultGrant
 from .serializers import (ContactSerializer, GrantSerializer, PublicNoteSerializer, RegisterSerializer,
@@ -43,15 +46,53 @@ def register(req):
     return Response({"token": t.key, **UserSerializer(u).data}, 201)
 
 
+ACCOUNT_FAILS, ACCOUNT_FAIL_WINDOW = 20, 3600   # wrong passwords per account per hour, from any number of IPs
+
+
 @api_view(["POST"])
 @permission_classes([AllowAny])
 @throttle_classes([AuthThrottle])
 def login(req):
-    u = User.objects.filter(email__iexact=str(req.data.get("email", "")).strip()).first()
+    from django.core.cache import cache
+    email = str(req.data.get("email", "")).strip().lower()
+    fails = f"login-fails:{email}"
+    if cache.get(fails, 0) >= ACCOUNT_FAILS:
+        return Response({"detail": "Too many wrong passwords. Try again in an hour, or reset your password."}, 429)
+    u = User.objects.filter(email__iexact=email).first()
+    if not u:
+        User().set_password(req.data.get("password", ""))   # same work as a real check: timing doesn't reveal accounts
     if not u or not u.is_active or not u.check_password(req.data.get("password", "")):
+        if not cache.add(fails, 1, ACCOUNT_FAIL_WINDOW):
+            try:
+                cache.incr(fails)
+            except ValueError:   # expired between the two calls
+                cache.set(fails, 1, ACCOUNT_FAIL_WINDOW)
         return Response(status=401)
+    cache.delete(fails)
     t, _ = Token.objects.get_or_create(user=u)
     return Response({"token": t.key, **UserSerializer(u).data})
+
+
+class ResetThrottle(AnonRateThrottle):
+    scope, rate = "reset", "5/hour"   # each one sends an email
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+@throttle_classes([ResetThrottle])
+def reset(req):
+    """Email a link to set a new sign-in password. The vault passphrase is separate and can't be reset.
+    Same answer whether or not the email has an account."""
+    from django.contrib.auth.tokens import default_token_generator
+    from django.utils.encoding import force_bytes
+    from django.utils.http import urlsafe_base64_encode
+    u = User.objects.filter(email__iexact=str(req.data.get("email", "")).strip(), is_active=True).first()
+    if u:
+        link = f"{settings.APP_URL}/reset/{urlsafe_base64_encode(force_bytes(u.pk))}/{default_token_generator.make_token(u)}"
+        mail.try_send(u.email, "Ante Mortem: reset your password",
+                      f"Set a new sign-in password: {link}\nThe link works for an hour. Your vault passphrase "
+                      f"doesn't change. If you didn't ask for this, ignore it.")
+    return Response(status=202)
 
 
 @api_view(["POST"])
@@ -82,6 +123,8 @@ class Me(APIView):
 
 @api_view(["POST"])
 def checkin(req):
+    if req.user.status == "released":   # final: see views.checkin
+        return Response({"detail": "Your Final Word has been released. A release can't be undone."}, 409)
     req.user.check_in()
     CheckIn.objects.create(user=req.user, via="app")
     return Response(UserSerializer(req.user).data)

@@ -14,6 +14,8 @@ log = logging.getLogger(__name__)
 NAG_DAYS = (0, 7, 14)       # emails to the user at these days overdue
 CONTACT_ALERT_DAY = 30      # then ask contacts
 MIN_INTERVAL_DAYS = 30      # nobody checking in more recently than this can be overdue
+RESEAL_WARN_DAYS = 30       # remind users this long before their time lock opens
+ROUNDS_PER_DAY = 86_400 // release.QUICKNET_PERIOD
 
 
 def _notify(u, overdue, now):
@@ -26,12 +28,32 @@ def _notify(u, overdue, now):
         u.nags_sent = owed
         u.save(update_fields=["nags_sent"])
     if overdue >= CONTACT_ALERT_DAY and not u.contacts_alerted_at:
-        for c in u.contacts.all():
-            mail.send(c.email, f"Has anyone heard from {u.display_name or u.handle}?",
-                      f"They've missed their check-in. If they have died, attest here: "
-                      f"{settings.APP_URL}/c/{c.access_token}")
-        u.contacts_alerted_at = now
-        u.save(update_fields=["contacts_alerted_at"])
+        # Per contact, so one bounced address doesn't re-send to everyone else tomorrow.
+        for c in u.contacts.filter(alerted_at=None):
+            if mail.try_send(c.email, f"Has anyone heard from {u.display_name or u.handle}?",
+                             f"They've missed their check-in. If they have died, attest here: "
+                             f"{settings.APP_URL}/c/{c.access_token}"):
+                c.alerted_at = now
+                c.save(update_fields=["alerted_at"])
+        if not u.contacts.filter(alerted_at=None).exists():
+            u.contacts_alerted_at = now
+            u.save(update_fields=["contacts_alerted_at"])
+
+
+def _remind_reseal(u, now):
+    """The time lock opens the Final Word to the server when its round arrives, so it's re-sealed further out
+    whenever the owner unlocks the app. Someone who only checks in by email never re-seals: tell them, weekly."""
+    note = getattr(u, "public_note", None)
+    if not note or note.released_at:
+        return
+    days_left = (note.tlock_round - release.current_round(now)) // ROUNDS_PER_DAY
+    if days_left > RESEAL_WARN_DAYS or (u.reseal_reminded_at and now - u.reseal_reminded_at < timedelta(days=7)):
+        return
+    mail.try_send(u.email, "Ante Mortem: open the app to keep your Final Word sealed",
+                  f"The time lock on your Final Word opens in {max(days_left, 0)} days. Open Ante Mortem and unlock "
+                  f"your vault to seal it again. Checking in by email doesn't do this.")
+    u.reseal_reminded_at = now
+    u.save(update_fields=["reseal_reminded_at"])
 
 
 @shared_task
@@ -42,8 +64,10 @@ def disk_check():
 @shared_task
 def sweep():
     now = timezone.now()
+    soon = release.current_round(now) + RESEAL_WARN_DAYS * ROUNDS_PER_DAY
     due = (User.objects.exclude(status="released")
-           .filter(Q(status="pending") | Q(last_checkin__lte=now - timedelta(days=MIN_INTERVAL_DAYS)))
+           .filter(Q(status="pending") | Q(last_checkin__lte=now - timedelta(days=MIN_INTERVAL_DAYS))
+                   | Q(public_note__released_at=None, public_note__tlock_round__lte=soon))
            .select_related("public_note").iterator(chunk_size=500))
     for u in due:
         try:   # one user's failure (mail, tlock CLI, bad data) must not stop the switch for everyone else
@@ -57,12 +81,13 @@ def _sweep_user(u, now):
         ev = u.release_events.filter(outcome="").first()
         if ev and ev.cooling_off_until <= now:
             release.try_release(u)
-        elif ev:
+        elif ev and ev.opened_at.date() < now.date():   # opening it sent today's warning
             release.warn_owner(u, ev)   # daily until it publishes: one lost email must not be the only warning
         return
 
     overdue = (now - u.checkin_due).days
     if overdue < 0:
+        _remind_reseal(u, now)
         return
     if u.status == "alive":
         u.status = "lapsed"

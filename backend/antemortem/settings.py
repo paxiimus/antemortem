@@ -23,6 +23,14 @@ if env("ANTEMORTEM_ENV", default="") == "production":
         raise RuntimeError("CORS_ALLOWED_ORIGINS must be set in production")
     if SECRET_KEY in ("dev", "build", "") or DEBUG:
         raise RuntimeError("Set DJANGO_SECRET_KEY and DEBUG=0 in production")
+    if "*" in ALLOWED_HOSTS:
+        raise RuntimeError("Set ALLOWED_HOSTS to the API domain in production")
+    if not env("POSTMARK_TOKEN", default=""):   # without it, mail.send prints emails (with their links) to the logs
+        raise RuntimeError("Set POSTMARK_TOKEN in production")
+# /admin/ answers only these addresses (core/geo.py). Defaults to GEO_ALLOW_IPS. Empty means anywhere in
+# development and nowhere in production: the admin login has no rate limit.
+ADMIN_ALLOW_IPS = set(env.list("ADMIN_ALLOW_IPS", default=sorted(GEO_ALLOW_IPS)))
+ADMIN_FAIL_CLOSED = _PROD
 
 INSTALLED_APPS = [
     "django.contrib.admin", "django.contrib.auth", "django.contrib.contenttypes",
@@ -40,7 +48,13 @@ MIDDLEWARE = [
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
+
+AUTH_PASSWORD_VALIDATORS = [{"NAME": f"django.contrib.auth.password_validation.{v}"} for v in
+                            ("UserAttributeSimilarityValidator", "MinimumLengthValidator",
+                             "CommonPasswordValidator", "NumericPasswordValidator")]
+PASSWORD_RESET_TIMEOUT = 60 * 60   # reset links work for an hour
 
 ROOT_URLCONF = "antemortem.urls"
 WSGI_APPLICATION = "antemortem.wsgi.application"
@@ -79,6 +93,12 @@ REST_FRAMEWORK = {
 }
 
 CELERY_BROKER_URL = env("CELERY_BROKER_URL", default="redis://localhost:6379/0")
+# Rate limits are counted in the cache. The default in-memory cache is per gunicorn worker, so every limit
+# would be multiplied by the worker count and reset on each worker restart: share one in Redis instead.
+if CACHE_REDIS_URL := env("CACHE_REDIS_URL", default=""):
+    CACHES = {"default": {"BACKEND": "django.core.cache.backends.redis.RedisCache", "LOCATION": CACHE_REDIS_URL}}
+elif _PROD:
+    raise RuntimeError("Set CACHE_REDIS_URL in production")
 CELERY_TIMEZONE = "UTC"
 
 POSTMARK_TOKEN = env("POSTMARK_TOKEN", default="")
